@@ -1,5 +1,8 @@
 #include "../main.h"
 #include "imguiwrapper.h"
+#include <new>
+#include <atomic>
+#include <cmath>
 #include "uisettings.h"
 
 #include "../game/game.h"
@@ -70,7 +73,7 @@ bool ImGuiWrapper::initialize()
 		return false;
 	}
 
-	createFontTexture();
+	if (!createFontTexture()) return false;
 
 	m_renderer = new ImGuiRenderer(ImGui::GetBackgroundDrawList(), font);
 
@@ -87,10 +90,11 @@ bool ImGuiWrapper::initialize()
 void ImGuiWrapper::render()
 {
 	ImGui::NewFrame();
+    if (pUI && pUI->voicebutton()) pUI->voicebutton()->applyLayout(ImGui::GetIO().DisplaySize);
 
 
 	// voice
-	if (pNetGame) {
+	if (pNetGame && pUI) {
 
         if ((pUI->dialog() && pUI->dialog()->visible()) ||
             (pUI->playertablist() && pUI->playertablist()->visible()) ||
@@ -131,7 +135,11 @@ void ImGuiWrapper::shutdown()
 		}
 	}
 
-	destroyFontTexture();
+    destroyFontTexture();
+    delete[] m_vertexBuffer;
+    m_vertexBuffer = nullptr;
+    delete m_renderer;
+    m_renderer = nullptr;
 }
 
 void ImGuiWrapper::setupRenderState(ImDrawData* draw_data)
@@ -159,12 +167,12 @@ void ImGuiWrapper::checkVertexBuffer(ImDrawData* draw_data)
 
 		if (m_vertexBuffer)
 		{
-			delete m_vertexBuffer;
+			delete[] m_vertexBuffer;
 			m_vertexBuffer = nullptr;
 		}
 
 		m_vertexBufferSize = draw_data->TotalVtxCount + 10000;
-		m_vertexBuffer = new RwIm2DVertex[m_vertexBufferSize];
+		m_vertexBuffer = new (std::nothrow) RwIm2DVertex[m_vertexBufferSize];
 		if (!m_vertexBuffer)
 		{
 			Log::addParameter("Buffer allocation error. Size", m_vertexBufferSize);
@@ -183,6 +191,7 @@ void ImGuiWrapper::renderDrawData(ImDrawData* draw_data)
 	const RwReal recipNearClip = CSprite2d::RecipNearClip;
 
 	checkVertexBuffer(draw_data);
+    if (!m_vertexBuffer) return;
 	setupRenderState(draw_data);
 
 	RwIm2DVertex* vtx_dst = m_vertexBuffer;
@@ -242,49 +251,84 @@ void ImGuiWrapper::renderDrawData(ImDrawData* draw_data)
 
 }
 
+namespace {
+    // One coherent snapshot crosses from the Java UI thread to the render thread.
+    // 11 bits per design coordinate, 9 bits for the percentage.
+    std::atomic<uint32_t> voiceLayout{1500u | (405u << 11) | (100u << 22)};
+}
+
+extern "C" JNIEXPORT void JNICALL Java_com_glory_game_ui_Hud_setNativeVoiceLayout(
+    JNIEnv*, jobject, jfloat x, jfloat y, jfloat scale)
+{
+    if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(scale)) return;
+    const auto px = uint32_t(ImClamp(x, 0.f, 1920.f) + 0.5f);
+    const auto py = uint32_t(ImClamp(y, 0.f, 1080.f) + 0.5f);
+    const auto percent = uint32_t(ImClamp(scale, 20.f, 300.f) + 0.5f);
+    voiceLayout.store(px | (py << 11) | (percent << 22), std::memory_order_relaxed);
+}
+
+void VoiceButton::applyLayout(const ImVec2& screen)
+{
+    if (screen.x <= 0 || screen.y <= 0) return;
+    const uint32_t layout = voiceLayout.load(std::memory_order_relaxed);
+    const float base = ImMax(52.f, screen.y * 0.10f);
+    const float side = ImMin(ImMin(screen.x, screen.y), base * (layout >> 22) / 100.f);
+    const float x = ImMin(screen.x - side, (layout & 2047u) * screen.x / 1920.f);
+    const float y = ImMin(screen.y - side, ((layout >> 11) & 2047u) * screen.y / 1080.f);
+    if (size().x != side || size().y != side) setFixedSize(ImVec2(side, side));
+    if (position().x != x || position().y != y) setPosition(ImVec2(x, y));
+}
+
+bool DrawVoiceIcon(ImVec2 a, ImVec2 b, MicState state)
+{
+    const float r = ImMin(b.x - a.x, b.y - a.y) * 0.5f;
+    if (r <= 0) return false;
+    auto* list = ImGui::GetBackgroundDrawList();
+    const ImVec2 c = (a + b) * 0.5f;
+    const bool live = state == MicState::Transmitting;
+    const ImU32 bg = live ? IM_COL32(13,158,103,238) : IM_COL32(18,23,30,190);
+    const ImU32 fg = state == MicState::Unavailable ? IM_COL32(162,169,179,220) : IM_COL32_WHITE;
+    const float stroke = ImMax(1.f, r * 0.088f);
+    list->AddCircleFilled(c, r, bg, 40);
+    list->AddRectFilled(c + ImVec2(-0.2f*r, -0.62f*r), c + ImVec2(0.2f*r, 0.13f*r), fg, 0.2f*r);
+    list->PathArcTo(c + ImVec2(0,-0.05f*r), 0.39f*r, 0.f, IM_PI, 18);
+    list->PathStroke(fg, false, stroke);
+    list->AddLine(c + ImVec2(0,0.32f*r), c + ImVec2(0,0.59f*r), fg, stroke);
+    list->AddLine(c + ImVec2(-0.21f*r,0.58f*r), c + ImVec2(0.21f*r,0.58f*r), fg, stroke);
+    if (!live) {
+        const ImVec2 slash(0.55f*r, 0.55f*r);
+        list->AddLine(c-slash, c+slash, IM_COL32(18,23,30,255), stroke*2.7f);
+        list->AddLine(c-slash, c+slash, fg, stroke*1.25f);
+    }
+    return true;
+}
+
 bool ImGuiWrapper::createFontTexture()
 {
-	Log::traceLastFunc("ImGuiWrapper::createFontTexture");
+    auto* atlas = ImGui::GetIO().Fonts;
+    unsigned char* pixels = nullptr;
+    int width, height, bpp;
+    atlas->GetTexDataAsRGBA32(&pixels, &width, &height, &bpp);
+    if (!pixels || bpp != 4 || width <= 0 || height <= 0) return false;
+    RwImage* img = RwImageCreate(width, height, 32);
+    if (!img) return false;
+    if (!RwImageAllocatePixels(img) || !img->cpPixels || img->stride < width * 4) {
+        RwImageDestroy(img);
+        return false;
+    }
+    for (int y = 0; y < height; ++y)
+        memcpy(img->cpPixels + y * img->stride, pixels + y * width * 4, width * 4);
 
-	ImGuiIO& io = ImGui::GetIO();
-	unsigned char* pxs;
-	int width, height, bytes_per_pixel;
-	io.Fonts->GetTexDataAsRGBA32(&pxs, &width, &height, &bytes_per_pixel);
-
-	RwImage* font_img = RwImageCreate(width, height, bytes_per_pixel * 8);
-	RwImageAllocatePixels(font_img);
-
-	if (font_img == nullptr)
-	{
-		Log::addParameter("Font image pointer", font_img);
-		return false;
-	}
-
-	RwUInt8* pixels = font_img->cpPixels;
-	for (int y = 0; y < font_img->height; y++)
-	{
-		memcpy((void*)pixels, pxs + font_img->stride * y, font_img->stride);
-		pixels += font_img->stride;
-	}
-
-	RwInt32 w, h, d, flags;
-	RwImageFindRasterFormat(font_img, rwRASTERTYPETEXTURE, &w, &h, &d, &flags);
-	m_fontRaster = RwRasterCreate(w, h, d, flags);
-	if (m_fontRaster == nullptr)
-	{
-		Log::addParameter("font raster pointer", m_fontRaster);
-		return false;
-	}
-
-	m_fontRaster = RwRasterSetFromImage(m_fontRaster, font_img);
-	io.Fonts->TexID = (ImTextureID*)m_fontRaster;
-
-	RwImageDestroy(font_img);
-
-	Log::addParameter("Atlas width", width);
-	Log::addParameter("Atlas height", height);
-	return true;
-
+    RwInt32 w, h, depth, flags;
+    if (RwImageFindRasterFormat(img, rwRASTERTYPETEXTURE, &w, &h, &depth, &flags))
+        m_fontRaster = RwRasterCreate(w, h, depth, flags);
+    if (m_fontRaster && !RwRasterSetFromImage(m_fontRaster, img)) {
+        RwRasterDestroy(m_fontRaster);
+        m_fontRaster = nullptr;
+    }
+    RwImageDestroy(img);
+    atlas->TexID = (ImTextureID)m_fontRaster;
+    return m_fontRaster != nullptr;
 }
 
 void ImGuiWrapper::destroyFontTexture()

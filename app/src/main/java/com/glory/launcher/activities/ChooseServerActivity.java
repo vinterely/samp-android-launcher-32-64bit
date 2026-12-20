@@ -98,7 +98,13 @@ public class ChooseServerActivity extends AppCompatActivity {
 
         // Middle Card: Play Game ("ورود به بازی") - uses shared GameLaunchHelper
         playGoldBtn.setOnClickListener(v -> {
-            GameLaunchHelper.executePlayFlow(ChooseServerActivity.this, 1, null);
+            if (com.glory.launcher.Preferences.getBoolean(this, com.glory.launcher.Preferences.VOICECHAT, true)
+                    && checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)
+                    != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                requestPermissions(new String[]{android.Manifest.permission.RECORD_AUDIO}, 904);
+                return;
+            }
+            GameLaunchHelper.executePlayFlow(this, 1, null);
         });
 
         // Right Card: Website ("ورود به سایت")
@@ -126,5 +132,14 @@ public class ChooseServerActivity extends AppCompatActivity {
         intent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
         startActivity(intent);
         finish();
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(code, permissions, results);
+        if (code == 904 && !isFinishing()) {
+            // Voice playback remains available if recording permission was denied.
+            GameLaunchHelper.executePlayFlow(this, 1, null);
+        }
     }
 }

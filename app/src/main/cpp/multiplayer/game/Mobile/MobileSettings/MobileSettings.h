@@ -1,5 +1,5 @@
 //
-// Created by GLORY TEAM.
+// Created by traw-GG on 14.07.2025.
 //
 
 #pragma once

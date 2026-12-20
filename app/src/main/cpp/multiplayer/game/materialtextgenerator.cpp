@@ -41,6 +41,8 @@ RwTexture* MaterialTextGenerator::Generate(const char* text, int size, int font_
 	GetMaterialSize(size, &width, &height);
 
 	CTextRasterizer textRasterizer(width, height);
+	uint8_t* pBitmap = textRasterizer.GetBitmap();
+	if (!pBitmap) return nullptr;
 
 	CColor colBackground;
 	colBackground.Set(CColor::eColorEndianness::COLOR_ENDIAN_ARGB, background_color);
@@ -88,13 +90,14 @@ RwTexture* MaterialTextGenerator::Generate(const char* text, int size, int font_
 		}
 	}
 
-	uint8_t* pBitmap = textRasterizer.GetBitmap();
-	if (!pBitmap) return nullptr;
-
 	RwImage* pRwImage = RwImageCreate(width, height, 32);
 	if (!pRwImage) return nullptr;
 
-	RwImageAllocatePixels(pRwImage);
+	if (!RwImageAllocatePixels(pRwImage) || !pRwImage->cpPixels || pRwImage->stride < width * 4)
+	{
+		RwImageDestroy(pRwImage);
+		return nullptr;
+	}
 	for (int y = 0; y < height; y++)
 	{
 		memcpy(pRwImage->cpPixels + pRwImage->stride * y, pBitmap + width * 4 * y, width * 4);
@@ -104,14 +107,17 @@ RwTexture* MaterialTextGenerator::Generate(const char* text, int size, int font_
 	int iRasterHeight = 0;
 	int iRasterDepth = 0;
 	int iRasterFlags = 0;
-	RwImageFindRasterFormat(
+	if (!RwImageFindRasterFormat(
 		pRwImage,
 		rwRASTERTYPETEXTURE,
 		&iRasterWidth,
 		&iRasterHeight,
 		&iRasterDepth,
-		&iRasterFlags
-	);
+		&iRasterFlags))
+	{
+		RwImageDestroy(pRwImage);
+		return nullptr;
+	}
 
 	RwRaster* pRwRaster = RwRasterCreate(iRasterWidth, iRasterHeight, iRasterDepth, iRasterFlags);
 	if (!pRwRaster)
@@ -120,13 +126,16 @@ RwTexture* MaterialTextGenerator::Generate(const char* text, int size, int font_
 		return nullptr;
 	}
 
-	RwRasterSetFromImage(pRwRaster, pRwImage);
+	if (!RwRasterSetFromImage(pRwRaster, pRwImage))
+	{
+		RwImageDestroy(pRwImage);
+		RwRasterDestroy(pRwRaster);
+		return nullptr;
+	}
 	RwImageDestroy(pRwImage);
 
 	RwTexture* pRwTexture = RwTextureCreate(pRwRaster);
-	if (pRwTexture)
-	{
-		++pRwTexture->refCount;
-	}
+	// RwTextureCreate already returns one owned reference for the object slot.
+	if (!pRwTexture) RwRasterDestroy(pRwRaster);
 	return pRwTexture;
 }

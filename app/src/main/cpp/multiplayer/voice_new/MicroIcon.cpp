@@ -12,22 +12,6 @@ bool MicroIcon::Init() noexcept
     if(MicroIcon::initStatus)
         return false;
 
-    try
-    {
-        MicroIcon::tPassiveIcon = (RwTexture*)CUtil::LoadTextureFromDB("samp", "voice_off");
-        //if (Server != 40) MicroIcon::tActiveIcon = (RwTexture*)CUtil::LoadTextureFromDB("samp", "voice_on");
-        //if (Server == 40) MicroIcon::tActiveIcon = (RwTexture*)CUtil::LoadTextureFromDB("samp", "mic3");
-        MicroIcon::tMutedIcon = (RwTexture*)CUtil::LoadTextureFromDB("samp", "voice_off");//micro_muted
-    }
-    catch(const std::exception& exception)
-    {
-        LogVoice("[sv:err:microicon:init] : failed to create icons");
-        MicroIcon::tPassiveIcon = nullptr;
-        MicroIcon::tActiveIcon = nullptr;
-        MicroIcon::tMutedIcon = nullptr;
-        return false;
-    }
-
     if(!PluginConfig::IsMicroLoaded())
     {
         PluginConfig::SetMicroLoaded(true);

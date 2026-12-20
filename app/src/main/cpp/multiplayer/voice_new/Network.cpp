@@ -3,6 +3,8 @@
 #include "../net/netgame.h"
 
 #include "Network.h"
+#include <poll.h>
+#include <cerrno>
 
 extern CNetGame *pNetGame;
 
@@ -23,6 +25,8 @@ bool Network::Init() noexcept
             setsockopt(Network::socketHandle, SOL_SOCKET, SO_RCVBUF, reinterpret_cast<const void*>
             (&recvBufferSize), sizeof(recvBufferSize)) == SOCKET_ERROR)
     {
+        close(socketHandle);
+        socketHandle = INVALID_SOCKET;
         return false;
     }
 
@@ -51,7 +55,7 @@ void Network::Free() noexcept
     Network::connectionStatus = ConnectionStatus::Disconnected;
 
     if(Network::voiceThread.joinable())
-        Network::voiceThread.detach();
+        Network::voiceThread.join();
 
     close(Network::socketHandle);
     Network::socketHandle = INVALID_SOCKET;
@@ -204,7 +208,7 @@ void Network::VoiceThread() noexcept
 
     while(true)
     {
-        const auto curStatus = Network::connectionStatus;
+        const auto curStatus = Network::connectionStatus.load();
 
         if(curStatus == ConnectionStatus::Disconnected) break;
 
@@ -230,19 +234,25 @@ void Network::VoiceThread() noexcept
             continue;
         }
 
+        pollfd fd{socketHandle, POLLIN, 0};
+        if (poll(&fd, 1, 25) <= 0) continue;
         const auto received = recv(Network::socketHandle,
                                    static_cast<char*>(Network::inputVoicePacket.GetData()),
-                                   Network::inputVoicePacket.GetSize(), NULL);
+                                   Network::inputVoicePacket.GetSize(), MSG_DONTWAIT);
 
-        if(received == SOCKET_ERROR)
-            break;
+        if(received == SOCKET_ERROR) {
+            if (errno == EBADF || errno == ENOTSOCK) break;
+            SleepForMilliseconds(10);
+            continue;
+        }
 
         if(received < static_cast<decltype(received)>(sizeof(VoicePacket)))
             continue;
 
         if(!Network::inputVoicePacket->CheckHeader()) continue;
         if(received != Network::inputVoicePacket->GetFullSize()) continue;
-        if(Network::inputVoicePacket->packet == SV::VoicePacketType::keepAlive) continue;
+        if (inputVoicePacket->packet != SV::VoicePacketType::voicePacket ||
+            inputVoicePacket->sender >= MAX_PLAYERS || !inputVoicePacket->length) continue;
 
         Network::voiceQueue.try_emplace(MakeVoicePacketContainer(Network::inputVoicePacket));
     }
@@ -255,6 +265,7 @@ void Network::OnRaknetConnect(const char *ip, const uint32_t port) noexcept
 
     Log("[dbg:raknet:client:connect] : connecting to game server '*.*.*.*:****'...", ip, port);
 
+    if (connectionStatus != ConnectionStatus::Disconnected) OnRaknetDisconnect();
     Network::serverIp = ip;
 
     if(Network::connectionStatus == ConnectionStatus::Disconnected)
@@ -297,34 +308,37 @@ bool Network::OnRaknetRpc(const int id, RakNet::BitStream& parameters) noexcept
 
 bool Network::OnRaknetReceive(Packet* packet) noexcept
 {
-//    if(*packet->data != kRaknetPacketId)
-//        return true;
-    auto controlPacketPtr = new ControlPacket();
+    if (!initStatus || !packet || !packet->data || packet->length < 5 ||
+        packet->data[0] != kRaknetPacketId) return false;
 
-    RakNet::BitStream bs((unsigned char*)packet->data, packet->length, false);
-    bs.IgnoreBits(8); // skip packet and rpc id
-    bs.Read(controlPacketPtr->packet);
-    bs.Read(controlPacketPtr->length);
-    controlPacketPtr->data = new uint8_t[controlPacketPtr->length];
-    bs.Read(reinterpret_cast<char *>(controlPacketPtr->data), controlPacketPtr->length);
-
-    //  memcpy(controlPacketPtr, packet->data, sizeof(ControlPacket));
-    //controlPacketPtr = reinterpret_cast<ControlPacket*>(packet->data + sizeof(uint8_t));
+    RakNet::BitStream bs(packet->data, packet->length, false);
+    bs.IgnoreBits(8);
+    auto controlPacketPtr = std::make_unique<ControlPacket>();
+    if (!bs.Read(controlPacketPtr->packet) || !bs.Read(controlPacketPtr->length) ||
+        packet->length - 5 != controlPacketPtr->length) return false;
+    // Stream names in the variable-length payload must terminate even on older servers.
+    controlPacketPtr->data = new uint8_t[controlPacketPtr->length + 1]();
+    if (controlPacketPtr->length &&
+        !bs.Read(reinterpret_cast<char*>(controlPacketPtr->data), controlPacketPtr->length)) return false;
 
     switch(controlPacketPtr->packet)
     {
         case SV::ControlPacketType::serverInfo:
         {
+            if (connectionStatus != ConnectionStatus::RNConnecting || voiceThread.joinable()) return false;
             const auto& stData = *reinterpret_cast<SV::ServerInfoPacket*>(controlPacketPtr->data);
             if(controlPacketPtr->length != sizeof(stData)) return false;
 
             Log("[sv:dbg:network:serverInfo] : connecting to voiceserver "
-                "'*.*.*.*:%hu'...", Network::serverIp.c_str(), stData.serverPort);
+                "'*.*.*.*:%hu'...", stData.serverPort);
 
             sockaddr_in serverAddress {};
 
             serverAddress.sin_family = AF_INET;
-            serverAddress.sin_addr.s_addr = inet_addr(Network::serverIp.c_str());
+            // RakNet has already resolved the game hostname. Use the connected peer's IPv4 address.
+            serverAddress.sin_addr.s_addr = packet->playerId.binaryAddress;
+            if (serverAddress.sin_addr.s_addr == INADDR_NONE || !serverAddress.sin_addr.s_addr ||
+                !stData.serverPort) return false;
             serverAddress.sin_port = htons(stData.serverPort);
 
             if (connect(Network::socketHandle, reinterpret_cast<const sockaddr*>(&serverAddress),
@@ -346,11 +360,17 @@ bool Network::OnRaknetReceive(Packet* packet) noexcept
 
             Network::connectionStatus = ConnectionStatus::SVConnecting;
 
-            Network::voiceThread = std::thread(Network::VoiceThread);
+            try {
+                voiceThread = std::thread(Network::VoiceThread);
+            } catch (const std::system_error&) {
+                connectionStatus = ConnectionStatus::RNConnecting;
+                LogVoice("Voice receiver unavailable");
+            }
         }
             break;
         case SV::ControlPacketType::pluginInit:
         {
+            if (connectionStatus != ConnectionStatus::SVConnecting) return false;
             const auto& stData = *reinterpret_cast<SV::PluginInitPacket*>(controlPacketPtr->data);
             if(controlPacketPtr->length != sizeof(stData)) return false;
 
@@ -369,7 +389,8 @@ bool Network::OnRaknetReceive(Packet* packet) noexcept
         default:
         {
             std::lock_guard<std::mutex> lock(controlQueueMutex);
-            Network::controlQueue.push_back(controlPacketPtr);
+            if (connectionStatus == ConnectionStatus::Connected && controlQueue.size() < 512)
+                controlQueue.push_back(controlPacketPtr.release());
         }
     }
 
@@ -395,7 +416,7 @@ void Network::OnRaknetDisconnect() noexcept
     Network::connectionStatus = ConnectionStatus::Disconnected;
 
     if(Network::voiceThread.joinable())
-        Network::voiceThread.detach();
+        Network::voiceThread.join();
 
     Network::serverIp.clear();
     Network::serverKey = NULL;
@@ -405,6 +426,7 @@ void Network::OnRaknetDisconnect() noexcept
     memset(Network::inputVoicePacket.GetData(), 0, Network::inputVoicePacket.GetSize());
     memset(Network::outputVoicePacket.GetData(), 0, Network::outputVoicePacket.GetSize());
 
+    std::lock_guard<std::mutex> lock(controlQueueMutex);
     for(auto & packet : Network::controlQueue) {
         delete packet;
     }

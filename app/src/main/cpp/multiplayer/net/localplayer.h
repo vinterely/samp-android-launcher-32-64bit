@@ -329,7 +329,7 @@ private:
 
 		bool bIsActive;
 		bool bIsVehicle;
-		uintptr_t pSurfInst;
+		uintptr_t gtaHandle;
 	} m_surfData;
 
 	struct {

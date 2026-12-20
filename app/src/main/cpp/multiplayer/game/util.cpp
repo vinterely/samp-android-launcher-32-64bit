@@ -4,6 +4,7 @@
 #include <cmath>
 #include "../net/netgame.h"
 #include "World.h"
+#include "Entity/Object.h"
 
 extern CNetGame* pNetGame;
 extern CGame* pGame;
@@ -1929,7 +1930,7 @@ int GetVehicleSubtype(CVehicleGTA* pGtaVehicle)
 #include "Models/ModelInfo.h"
 uintptr_t GetModelInfoByID(int iModelID)
 {
-	if (iModelID < 0 || iModelID > 20000) {
+	if (iModelID < 0 || iModelID >= CModelInfo::NUM_MODEL_INFOS) {
 		return false;
 	}
 
@@ -1961,7 +1962,7 @@ int GetModelRefCounts(int iModel)
 // 0.3.7
 bool IsValidPedModel(uint modelID)
 {
-    if(modelID < 0 || modelID > 20000) return false;
+    if(modelID >= CModelInfo::NUM_MODEL_INFOS) return false;
     auto dwModelArray = CModelInfo::ms_modelInfoPtrs;
 
     uintptr_t ModelInfo = reinterpret_cast<uintptr_t>(dwModelArray[modelID]);
@@ -2117,14 +2118,18 @@ void HideEntity(CEntityGTA *pEntity)
 {
     if (!pEntity) return;
 
+    const bool alreadyHidden = !pEntity->m_bUsesCollision && !pEntity->m_bIsVisible && pEntity->GetPosition().z < -1000.0f;
+
     pEntity->m_bUsesCollision = 0;
     pEntity->m_bCollisionProcessed = 0;
     pEntity->m_bIsVisible = 0;
 
-    if (pEntity->m_matrix) {
-        pEntity->m_matrix->GetPosition().z -= 2000.0f;
+    if (!alreadyHidden) {
+        if (pEntity->m_matrix) {
+            pEntity->m_matrix->GetPosition().z -= 2000.0f;
+        }
+        pEntity->m_placement.m_vPosn.z -= 2000.0f;
     }
-    pEntity->m_placement.m_vPosn.z -= 2000.0f;
 
     CWorld::Remove(pEntity);
 }
@@ -2134,6 +2139,45 @@ int iBuildingToRemoveCount = 0;
 REMOVEBUILDING_DATA BuildingToRemove[1000];
 
 std::list<REMOVE_BUILDING_DATA> RemoveBuildingData;
+
+bool IsSampServerObject(CEntityGTA *pEntity)
+{
+    if (!pEntity) return false;
+    if (pEntity->IsObject()) {
+        auto* pObj = reinterpret_cast<CObjectGta*>(pEntity);
+        if (pObj->m_nObjectType != OBJECT_GAME) {
+            return true;
+        }
+    }
+    return pNetGame && pNetGame->GetObjectPool() && pNetGame->GetObjectPool()->GetObjectFromGtaPtr(pEntity);
+}
+
+bool ShouldRemoveBuilding(uint16_t modelId, const CVector& pos)
+{
+    if (iBuildingToRemoveCount <= 0 || RemoveBuildingData.empty() || modelId == 19300) {
+        return false;
+    }
+
+    for (const auto &entry : RemoveBuildingData)
+    {
+        if (entry.usModelIndex == (uint16_t)-1 || entry.usModelIndex == modelId)
+        {
+            if (GetDistance(entry.vecPos, pos) <= entry.fRange)
+            {
+                return true;
+            }
+        }
+    }
+
+    return false;
+}
+
+void ResetRemoveBuildings()
+{
+    iBuildingToRemoveCount = 0;
+    RemoveBuildingData.clear();
+    memset(BuildingToRemove, 0, sizeof(BuildingToRemove));
+}
 
 void RemoveBuilding(uint32_t dwModel, RwV3d vecPos, float fRange)
 {
@@ -2222,24 +2266,30 @@ void RemoveObjectInRange(int iModel, RwV3d vecPos, float fRange)
 #include "COcclusion.h"
 void RemoveOccludersInRadius(RwV3d vecPos, float fRadius)
 {
-    if(COcclusion::NumOccludersOnMap >= 1)
+    auto* pOccluders = reinterpret_cast<COccluder*>(g_libGTASA + (VER_x32 ? 0xA41140 : 0xCE3EE8));
+    int32 numOccluders = *reinterpret_cast<int32*>(g_libGTASA + (VER_x32 ? 0xA45790 : 0xCE8538));
+
+    if (numOccluders >= 1)
     {
-        for(int i = 0; i <= COcclusion::NumOccludersOnMap; i++)
+        if (numOccluders > COcclusion::MAX_MAP_OCCLUDERS)
+            numOccluders = COcclusion::MAX_MAP_OCCLUDERS;
+
+        for (int i = 0; i < numOccluders; i++)
         {
             CVector vecOccluderPos;
-            vecOccluderPos.x = (float)COcclusion::aOccluders[i].fMidX * 0.25;
-            vecOccluderPos.y = (float)COcclusion::aOccluders[i].fMidY * 0.25;
-            vecOccluderPos.z = (float)COcclusion::aOccluders[i].fMidZ * 0.25;
+            vecOccluderPos.x = (float)pOccluders[i].fMidX * 0.25f;
+            vecOccluderPos.y = (float)pOccluders[i].fMidY * 0.25f;
+            vecOccluderPos.z = (float)pOccluders[i].fMidZ * 0.25f;
 
             float fDistance = GetDistance(vecOccluderPos, vecPos);
-            if(fDistance <= fRadius)
+            if (fDistance <= fRadius)
             {
-                COcclusion::aOccluders[i].fMidX = 0;
-                COcclusion::aOccluders[i].fMidY = 0;
-                COcclusion::aOccluders[i].fMidZ = 0;
-                COcclusion::aOccluders[i].fWidthX = 0;
-                COcclusion::aOccluders[i].fWidthY = 0;
-                COcclusion::aOccluders[i].fHeight = 0;
+                pOccluders[i].fMidX = 0;
+                pOccluders[i].fMidY = 0;
+                pOccluders[i].fMidZ = 0;
+                pOccluders[i].fWidthX = 0;
+                pOccluders[i].fWidthY = 0;
+                pOccluders[i].fHeight = 0;
             }
         }
     }
@@ -2315,13 +2365,18 @@ void DrawTexture(uintptr_t texture, CRect* rect, uint32_t dwColor)
 
 void DrawTextureUV(uintptr_t texture, CRect* rect, uint32_t dwColor, float* uv)
 {
-    if (texture)
-    {
-        RwRenderStateSet(rwRENDERSTATETEXTUREFILTER, (void*)rwFILTERLINEAR);
-        // CSprite2d::Draw(CRect  const& posn, CRGBA  const& color, float u1, float v1, float u2, float v2, float u3, float v3, float u4, float v4);
-        ((void(*)(uintptr_t, CRect*, uint32_t*, float, float, float, float, float, float, float, float))
-                (g_libGTASA + (VER_x32 ? 0x005C9610 + 1 : 0x6EDC5C)))(texture, rect, &dwColor, uv[0], uv[1], uv[2], uv[3], uv[4], uv[5], uv[6], uv[7]);
-    }
+    auto* tex = reinterpret_cast<RwTexture*>(texture);
+    if (!tex || !tex->raster) return;
+
+    RwRenderStateSet(rwRENDERSTATETEXTUREFILTER, (void*)rwFILTERLINEAR);
+    RwRenderStateSet(rwRENDERSTATEVERTEXALPHAENABLE, (void*)true);
+    // CSprite2d::Draw expects a sprite as "this". The slot owns the texture.
+    CSprite2d sprite{};
+    sprite.m_pTexture = tex;
+    using DrawFn = void (*)(CSprite2d*, CRect*, uint32_t*, float, float, float, float, float, float, float, float);
+    reinterpret_cast<DrawFn>(g_libGTASA + (VER_x32 ? 0x005C9610 + 1 : 0x6EDC5C))(
+            &sprite, rect, &dwColor, uv[0], uv[1], uv[2], uv[3], uv[4], uv[5], uv[6], uv[7]);
+    sprite.m_pTexture = nullptr;
 }
 
 float GetDistance(RwV3d vec1, RwV3d vec2)
@@ -2852,6 +2907,67 @@ RpAtomic* ObjectMaterialTextCallBack(RpAtomic* rpAtomic, CObject* pObject)
     }
 
     return rpAtomic;
+}
+
+static RpAtomic* SaveAndApplyMaterialCallBack(RpAtomic* rpAtomic, void* data)
+{
+    struct Ctx {
+        CObject* pObject;
+        SavedObjectMaterials* saved;
+    };
+    auto* ctx = reinterpret_cast<Ctx*>(data);
+    if (!rpAtomic || !ctx || !ctx->pObject || !ctx->saved) return rpAtomic;
+    if (rpAtomic->object.object.type != 1) return rpAtomic;
+    if (!rpAtomic->geometry || !rpAtomic->geometry->matList.materials) return rpAtomic;
+
+    // Never attach a borrowed texture unless the original can be restored.
+    if (ctx->saved->atomicCount >= SavedObjectMaterials::MAX_ATOMICS) return rpAtomic;
+    {
+        auto& entry = ctx->saved->atomics[ctx->saved->atomicCount++];
+        entry.geometry = rpAtomic->geometry;
+        int n = rpAtomic->geometry->matList.numMaterials;
+        if (n > SavedObjectMaterials::MAX_MATERIALS) n = SavedObjectMaterials::MAX_MATERIALS;
+        entry.numMaterials = n;
+        for (int i = 0; i < n; i++) {
+            RpMaterial* pMaterial = rpAtomic->geometry->matList.materials[i];
+            entry.origTextures[i] = pMaterial ? pMaterial->texture : nullptr;
+        }
+    }
+
+    if (ctx->pObject->m_bHasMaterial || ctx->pObject->m_bHasMaterialText) {
+        ObjectMaterialCallBack(rpAtomic, ctx->pObject);
+    }
+    if (ctx->pObject->m_bHasMaterialText) {
+        ObjectMaterialTextCallBack(rpAtomic, ctx->pObject);
+    }
+    return rpAtomic;
+}
+
+void ApplyAndSaveObjectMaterials(RwFrame* frame, CObject* pObject, SavedObjectMaterials* saved)
+{
+    if (!frame || !pObject || !saved) return;
+    saved->atomicCount = 0;
+    struct {
+        CObject* pObject;
+        SavedObjectMaterials* saved;
+    } ctx { pObject, saved };
+    RwFrameForAllObjects(frame, (RwObject *(*)(RwObject *, void *))SaveAndApplyMaterialCallBack, &ctx);
+}
+
+void RestoreObjectMaterials(SavedObjectMaterials* saved)
+{
+    if (!saved) return;
+    // Shared materials can appear in multiple atomics. Undo changes in reverse.
+    for (int a = saved->atomicCount; a-- > 0;) {
+        auto& entry = saved->atomics[a];
+        if (!entry.geometry || !entry.geometry->matList.materials) continue;
+        for (int i = 0; i < entry.numMaterials; i++) {
+            RpMaterial* pMaterial = entry.geometry->matList.materials[i];
+            if (pMaterial) {
+                pMaterial->texture = entry.origTextures[i];
+            }
+        }
+    }
 }
 
 void SetScissorRect(void* pRect)

@@ -52,7 +52,11 @@ public class LoadGameActivity extends AppCompatActivity {
 
         setContentView(R.layout.launcher_load_game_activity);
 
-        mFirebaseAnalytics = FirebaseAnalytics.getInstance(this);
+        try {
+            mFirebaseAnalytics = FirebaseAnalytics.getInstance(this);
+        } catch (RuntimeException ignored) {
+            mFirebaseAnalytics = null;
+        }
         trackScreenView("LoadGameActivity");
 
         boolean isReinstall = getIntent().getBooleanExtra("is_reinstall", false);
@@ -114,7 +118,7 @@ public class LoadGameActivity extends AppCompatActivity {
             Bundle bundle = new Bundle();
             bundle.putString(FirebaseAnalytics.Param.SCREEN_NAME, screenName);
             bundle.putString(FirebaseAnalytics.Param.SCREEN_CLASS, screenName);
-            mFirebaseAnalytics.logEvent(FirebaseAnalytics.Event.SCREEN_VIEW, bundle);
+            if (mFirebaseAnalytics != null) mFirebaseAnalytics.logEvent(FirebaseAnalytics.Event.SCREEN_VIEW, bundle);
         } catch (Exception e) {
             Log.e("FirebaseAnalytics", "Error logging screen view: " + e.getMessage());
         }
@@ -126,7 +130,7 @@ public class LoadGameActivity extends AppCompatActivity {
             bundle.putString("install_type", isReinstall ? "reinstall" : "first_install");
             bundle.putString("cache_url", CACHE_URL);
             bundle.putBoolean("is_reinstall", isReinstall);
-            mFirebaseAnalytics.logEvent("install_started", bundle);
+            if (mFirebaseAnalytics != null) mFirebaseAnalytics.logEvent("install_started", bundle);
             Log.d("FirebaseAnalytics", "Install started, reinstall: " + isReinstall);
         } catch (Exception e) {
             Log.e("FirebaseAnalytics", "Error logging install start: " + e.getMessage());
@@ -138,7 +142,7 @@ public class LoadGameActivity extends AppCompatActivity {
             Bundle bundle = new Bundle();
             bundle.putInt("progress", progress);
             bundle.putString("stage", stage);
-            mFirebaseAnalytics.logEvent("install_progress", bundle);
+            if (mFirebaseAnalytics != null) mFirebaseAnalytics.logEvent("install_progress", bundle);
         } catch (Exception e) {
             Log.e("FirebaseAnalytics", "Error logging install progress: " + e.getMessage());
         }
@@ -153,7 +157,7 @@ public class LoadGameActivity extends AppCompatActivity {
                 bundle.putString("error_message", errorMessage);
             }
             bundle.putString("install_type", isReinstall ? "reinstall" : "first_install");
-            mFirebaseAnalytics.logEvent("install_completed", bundle);
+            if (mFirebaseAnalytics != null) mFirebaseAnalytics.logEvent("install_completed", bundle);
             Log.d("FirebaseAnalytics", "Install completed: " + (success ? "success" : "failed") + ", reinstall: " + isReinstall);
         } catch (Exception e) {
             Log.e("FirebaseAnalytics", "Error logging install completion: " + e.getMessage());

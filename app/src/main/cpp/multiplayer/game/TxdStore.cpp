@@ -1,5 +1,5 @@
 //
-// Created by GLORY TEAM.
+// Created by x1y2z on 01.07.2023.
 //
 
 #include "TxdStore.h"
@@ -22,7 +22,7 @@ int32 CTxdStore::FindTxdSlot(const char *name) {
 }
 
 int32 CTxdStore::FindTxdSlot(uint32 hash) {
-    assert("NO x64 call");
+    return CHook::CallFunction<int32>("_ZN9CTxdStore22FindTxdSlotFromHashKeyEi", static_cast<int32>(hash));
 }
 
 int32 CTxdStore::AddTxdSlot(const char *name, const char *dbName, bool keepCPU) {
@@ -43,5 +43,5 @@ void CTxdStore::PopCurrentTxd() {
 }
 
 void CTxdStore::SetCurrentTxd(int32 index) {
-    CHook::CallFunction<void>(g_libGTASA + (VER_x32 ? 0x5D4144 + 1 : 0x6F91EC), index, nullptr);
+    CHook::CallFunction<void>(g_libGTASA + (VER_x32 ? 0x5D4144 + 1 : 0x6F91EC), index, static_cast<const char*>(nullptr));
 }

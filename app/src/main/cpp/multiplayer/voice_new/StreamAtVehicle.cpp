@@ -24,7 +24,7 @@ void StreamAtVehicle::Tick() noexcept
     if(!pVehiclePool) return;
 
     CVehicle *pVehicle = pVehiclePool->GetAt(this->vehicleId);
-    if(!pVehicle) return;
+    if(!pVehicle || !pVehicle->m_pVehicle) return;
 
     RwMatrix pVehicleMatrix = pVehicle->m_pVehicle->GetMatrix().ToRwMatrix();
 
@@ -51,7 +51,7 @@ void StreamAtVehicle::OnChannelCreate(const Channel& channel) noexcept
     if(!pVehiclePool) return;
 
     CVehicle *pVehicle = pVehiclePool->GetAt(this->vehicleId);
-    if(!pVehicle) return;
+    if(!pVehicle || !pVehicle->m_pVehicle) return;
 
     RwMatrix pVehicleMatrix = pVehicle->m_pVehicle->GetMatrix().ToRwMatrix();
 

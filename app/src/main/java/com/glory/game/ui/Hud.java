@@ -214,6 +214,12 @@ public class Hud {
     public native void clickCameraMode();
     public native void setNativeChatConfig(float xPercent, float yPercent, float widthPercent, int lines, float fontSize);
     public native void setNativeHudMode(boolean isClassic);
+    private native void setNativeVoiceLayout(float x, float y, float scalePercent);
+
+    private void applyVoiceHud() {
+        setNativeVoiceLayout(getHudPositionX(HUD_VOICE_BTN), getHudPositionY(HUD_VOICE_BTN),
+                getHudScale(HUD_VOICE_BTN));
+    }
 
     public boolean isClassicHud() {
         try {
@@ -569,10 +575,20 @@ public class Hud {
 
         final View fTarget = target;
         Runnable updateAction = () -> {
-            int[] loc = new int[2];
-            fTarget.getLocationOnScreen(loc);
-            int[] screen = getScreenSize();
-            if (screen[0] <= 0 || screen[1] <= 0) return;
+            View rootView = (main_hud != null) ? main_hud : fTarget.getRootView();
+            if (rootView == null) return;
+
+            int[] rootLoc = new int[2];
+            int[] targetLoc = new int[2];
+            rootView.getLocationInWindow(rootLoc);
+            fTarget.getLocationInWindow(targetLoc);
+
+            int surfaceHeight = rootView.getHeight();
+            if (surfaceHeight <= 0) {
+                int[] screen = getScreenSize();
+                surfaceHeight = screen[1];
+            }
+            if (surfaceHeight <= 0) return;
 
             View parentLayout = radar_layout;
             float parentScaleX = (parentLayout != null) ? parentLayout.getScaleX() : 1f;
@@ -584,17 +600,18 @@ public class Hud {
             float h = fTarget.getHeight() * effectiveScaleY;
             if (w <= 0 || h <= 0) return;
 
-            float centerX = loc[0] + (w / 2f);
-            float centerY = loc[1] + (h / 2f);
+            float relX = (float) (targetLoc[0] - rootLoc[0]);
+            float relY = (float) (targetLoc[1] - rootLoc[1]);
+            float centerX = relX + (w / 2f);
+            float centerY = relY + (h / 2f);
 
             // Cutout ratio inside bg_weapon.png is 161/182 (~0.8846)
             float radius = (w / 2f) * (161.0f / 182.0f);
 
             // GTA SA Mobile virtual coordinate space:
             // Base virtual height is fixed at 448.0f virtual units.
-            // RSGlobal multiplier is (screenHeight / 448.0f).
-            // Converting screen pixels using mult = 448.0f / screenHeight ensures 100% exact 1:1 pixel sync.
-            float mult = 448.0f / (float) screen[1];
+            // Converting surface-relative pixels using mult = 448.0f / surfaceHeight ensures 1:1 sync across all aspect ratios & cutouts.
+            float mult = 448.0f / (float) surfaceHeight;
             float gtaCenterX = centerX * mult;
             float gtaCenterY = centerY * mult;
             float gtaRadiusX = radius * mult;
@@ -621,6 +638,13 @@ public class Hud {
         }
         if (radar_layout != null && radar_layout != target) {
             radar_layout.addOnLayoutChangeListener((v, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
+                if (left != oldLeft || top != oldTop || right != oldRight || bottom != oldBottom) {
+                    updateRadarToCircleFrame();
+                }
+            });
+        }
+        if (main_hud != null && main_hud != target && main_hud != radar_layout) {
+            main_hud.addOnLayoutChangeListener((v, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
                 if (left != oldLeft || top != oldTop || right != oldRight || bottom != oldBottom) {
                     updateRadarToCircleFrame();
                 }
@@ -894,10 +918,11 @@ public class Hud {
 
 
     private void applyAllHudElements() {
+        applyVoiceHud();
         if (isClassicHud()) {
             if (main_hud != null) main_hud.setVisibility(View.GONE);
             setNativeHudRadar(50.0f, 70.0f, 45.0f, 45.0f);
-            setNativeChatConfig(0.17f, 0.025f, 0.55f, 8, 20.0f);
+            applyChatHud();
             return;
         }
 
@@ -946,6 +971,9 @@ public class Hud {
             case HUD_AMMO:
                 // Deprecated: merged into HUD_FIST
                 break;
+            case HUD_VOICE_BTN:
+                applyVoiceHud();
+                break;
             case HUD_RADAR:
                 applyRadarHud();
                 break;
@@ -970,9 +998,9 @@ public class Hud {
         }
     }
     public void applyChatHud() {
-        float posX = isClassicHud() ? 0.17f : 0.015f;
-        float posY = 0.025f;
-        float widthPercent = (hudScaleX[HUD_CHAT] > 0f) ? (hudScaleX[HUD_CHAT] / 100f) : (isClassicHud() ? 0.55f : 0.45f);
+        float posX = isClassicHud() ? (325.0f / 1920.0f) : 0.015f;
+        float posY = isClassicHud() ? (25.0f / 1080.0f) : 0.025f;
+        float widthPercent = isClassicHud() ? (1150.0f / 1920.0f) : ((hudScaleX[HUD_CHAT] > 0f) ? (hudScaleX[HUD_CHAT] / 100f) : 0.45f);
         float fontSize = (hudSensitivity[HUD_CHAT] > 0f) ? hudSensitivity[HUD_CHAT] : 20f;
 
         if (widthPercent < 0.25f) widthPercent = 0.25f;
@@ -1158,6 +1186,7 @@ public class Hud {
 
     public float getHudPositionX(int id) {
         if (id < 0 || id >= HUD_ELEMENTS) return 0f;
+        if (id == HUD_VOICE_BTN) return hudPosX[id] >= 0f ? hudPosX[id] : 1500f;
         if (id == HUD_SHOOT_BTN) return (hudPosX[id] >= 0f) ? hudPosX[id] : 1700f;
         if (id == HUD_CHAT) return (hudPosX[id] >= 0f) ? hudPosX[id] : 30f;
         if (hudPosX[id] >= 0f) return hudPosX[id];
@@ -1166,6 +1195,7 @@ public class Hud {
     }
     public float getHudPositionY(int id) {
         if (id < 0 || id >= HUD_ELEMENTS) return 0f;
+        if (id == HUD_VOICE_BTN) return hudPosY[id] >= 0f ? hudPosY[id] : 405f;
         if (id == HUD_SHOOT_BTN) return (hudPosY[id] >= 0f) ? hudPosY[id] : 600f;
         if (id == HUD_CHAT) return (hudPosY[id] >= 0f) ? hudPosY[id] : 27f;
         if (hudPosY[id] >= 0f) return hudPosY[id];
@@ -1306,21 +1336,7 @@ public class Hud {
 
 
 
-    private static boolean s_hudWeaponBreadcrumbLogged = false;
-
     private void updateWeaponAndAmmo(int weaponid, int ammo, int ammoinclip) {
-        if (!s_hudWeaponBreadcrumbLogged) {
-            s_hudWeaponBreadcrumbLogged = true;
-            try {
-                File logFile = new File("/storage/emulated/0/GloryMobile/diag_log.txt");
-                if (logFile.exists()) {
-                    try (FileWriter fw = new FileWriter(logFile, true)) {
-                        fw.write("[DIAG] First HUD weapon icon lookup (weaponid=" + weaponid + ")\n");
-                    }
-                }
-            } catch (Exception ignored) {}
-        }
-
         if (weapon_button != null) {
             try {
                 String drawableName = "weapon_" + weaponid;
@@ -1472,7 +1488,7 @@ public class Hud {
             if (classic) {
                 main_hud.setVisibility(View.GONE);
                 setNativeHudRadar(50.0f, 70.0f, 45.0f, 45.0f);
-                setNativeChatConfig(0.17f, 0.025f, 0.55f, 8, 20.0f);
+                applyChatHud();
             } else {
                 main_hud.setVisibility(View.VISIBLE);
                 updateRadarToCircleFrame();

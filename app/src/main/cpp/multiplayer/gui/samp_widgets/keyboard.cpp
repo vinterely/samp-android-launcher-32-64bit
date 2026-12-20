@@ -148,10 +148,6 @@ void Keyboard::show(Widget* caller)
     if(pJavaWrapper != NULL) {
         pJavaWrapper->HideSpeed(); 
         pJavaWrapper->HideHudLogo();
-    }
-    
-    if(pSettings->Get().iAndroidKeyboard)
-    {
         pJavaWrapper->ShowKeyboard();
     }
     else {
@@ -165,19 +161,12 @@ void Keyboard::show(Widget* caller)
  
 void Keyboard::hide()
 {
-    if(pSettings->Get().iAndroidKeyboard)
-    {
+    if(pJavaWrapper != NULL) {
         pJavaWrapper->HideKeyboard();
-    }
-    else {
-        this->setVisible(false);
-        pGame->EnableGameInput(true);
-    }
-    
-    if(pJavaWrapper != NULL) { 
         pJavaWrapper->ShowHudLogo();
     }
-    
+    this->setVisible(false);
+    pGame->EnableGameInput(true);
     m_caller = nullptr;
 }
 

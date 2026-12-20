@@ -32,6 +32,15 @@ public class Preferences {
     public static final String CHAT_WIDTH_PERCENT = "CHAT_WIDTH_PERCENT";
     public static final String CHAT_LINES_COUNT = "CHAT_LINES_COUNT";
 
+    public static int getGameFps(Context context) {
+        switch (getString(context, FPS_LIMIT, "60")) {
+            case "30": return 30;
+            case "90": return 90;
+            case "120": return 120;
+            default: return 60;
+        }
+    }
+
     public static <T> void putObject(Context context, String str, T t) {
         SharedPreferences.Editor edit = context.getSharedPreferences(NAME, 0).edit();
         edit.putString(str, new Gson().toJson((Object) t));

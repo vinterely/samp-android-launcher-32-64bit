@@ -56,10 +56,24 @@ CJavaWrapper::CJavaWrapper(JNIEnv *env, jobject activity)
 
 void CJavaWrapper::ShowKeyboard()
 {
-    JNIEnv* p;
-    javaVM->GetEnv((void**)&p, JNI_VERSION_1_6);
-    p->CallVoidMethod(activity, s_showInputLayout);
-    EXCEPTION_CHECK(p);
+    JNIEnv* env = nullptr;
+    int status = javaVM->GetEnv((void**)&env, JNI_VERSION_1_6);
+    bool attached = false;
+    if (status == JNI_EDETACHED) {
+        if (javaVM->AttachCurrentThread(&env, nullptr) != 0) return;
+        attached = true;
+    } else if (status != JNI_OK || !env) {
+        return;
+    }
+
+    if (this->activity && this->s_showInputLayout) {
+        env->CallVoidMethod(this->activity, this->s_showInputLayout);
+        EXCEPTION_CHECK(env);
+    }
+
+    if (attached) {
+        javaVM->DetachCurrentThread();
+    }
 }
 
 void CJavaWrapper::ShowHudEditor()
@@ -234,10 +248,24 @@ void CJavaWrapper::ShowTabWindow()
 
 void CJavaWrapper::HideKeyboard()
 {
-    JNIEnv* p;
-    javaVM->GetEnv((void**)&p, JNI_VERSION_1_6);
-    p->CallVoidMethod(activity, s_hideInputLayout);
-    EXCEPTION_CHECK(p);
+    JNIEnv* env = nullptr;
+    int status = javaVM->GetEnv((void**)&env, JNI_VERSION_1_6);
+    bool attached = false;
+    if (status == JNI_EDETACHED) {
+        if (javaVM->AttachCurrentThread(&env, nullptr) != 0) return;
+        attached = true;
+    } else if (status != JNI_OK || !env) {
+        return;
+    }
+
+    if (this->activity && this->s_hideInputLayout) {
+        env->CallVoidMethod(this->activity, this->s_hideInputLayout);
+        EXCEPTION_CHECK(env);
+    }
+
+    if (attached) {
+        javaVM->DetachCurrentThread();
+    }
 }
 
 void CJavaWrapper::ShowLoadingScreen()

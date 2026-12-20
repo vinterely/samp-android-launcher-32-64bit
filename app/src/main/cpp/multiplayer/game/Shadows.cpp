@@ -1,5 +1,5 @@
 //
-// Created by GLORY TEAM.
+// Created by plaka on 18.10.2023.
 //
 
 #include "Shadows.h"

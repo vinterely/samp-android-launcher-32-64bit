@@ -87,6 +87,12 @@ this class and its paired native library.
 @Obfuscate
 public abstract class NvEventQueueActivity extends AppCompatActivity implements SensorEventListener, View.OnTouchListener {
 
+    @Override
+    public void onLowMemory() {
+        super.onLowMemory();
+        lowMemoryEvent();
+    }
+
     protected Handler handler = null;
 
     private static NvEventQueueActivity instance = null;
@@ -251,29 +257,51 @@ public abstract class NvEventQueueActivity extends AppCompatActivity implements 
                         | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
     }
 
+    // Android pointer IDs are arbitrary. Keep each finger in one of the three GTA slots.
+    private final int[] touchIds = {-1, -1, -1};
+    private final int[] touchX = new int[3], touchY = new int[3];
+
+    private void sendTouch(int action, int slot) {
+        customMultiTouchEvent(action, slot, touchX[0], touchY[0], touchX[1], touchY[1], touchX[2], touchY[2]);
+    }
+
+    private void releaseTouches() {
+        for (int slot = 0; slot < touchIds.length; ++slot) {
+            if (touchIds[slot] < 0) continue;
+            sendTouch(MotionEvent.ACTION_UP, slot);
+            touchIds[slot] = -1;
+            touchX[slot] = touchY[slot] = 0;
+        }
+    }
+
     @Override
     public boolean onTouch(View view, MotionEvent event) {
-        int x1 = 0, y1 = 0, x2 = 0, y2 = 0, x3 = 0, y3 = 0;
-        // marshal up the data.
-        int numEvents = event.getPointerCount();
-        for (int i = 0; i < numEvents; i++) {
-            // only use pointers 0 and 1, 2, 3
-            int pointerId = event.getPointerId(i);
-            if (pointerId == 0) {
-                x1 = (int) event.getX(i);
-                y1 = (int) event.getY(i);
-            } else if (pointerId == 1) {
-                x2 = (int) event.getX(i);
-                y2 = (int) event.getY(i);
-            } else if (pointerId == 2) {
-                x3 = (int) event.getX(i);
-                y3 = (int) event.getY(i);
-            }
-        }
-
-        int pointerId = event.getPointerId(event.getActionIndex());
         int action = event.getActionMasked();
-        customMultiTouchEvent(action, pointerId, x1, y1, x2, y2, x3, y3);
+        if (action == MotionEvent.ACTION_CANCEL || action == MotionEvent.ACTION_DOWN) releaseTouches();
+        if (action == MotionEvent.ACTION_CANCEL) return true;
+        int id = event.getPointerId(event.getActionIndex());
+        int changed = -1, first = -1;
+        boolean down = action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_POINTER_DOWN;
+        for (int slot = 0; slot < touchIds.length; ++slot) {
+            if (down && touchIds[slot] < 0) {
+                touchIds[slot] = id;
+                down = false;
+            }
+            if (touchIds[slot] < 0) continue;
+            int index = event.findPointerIndex(touchIds[slot]);
+            if (index < 0) continue;
+            touchX[slot] = (int) event.getX(index);
+            touchY[slot] = (int) event.getY(index);
+            if (first < 0) first = slot;
+            if (touchIds[slot] == id) changed = slot;
+        }
+        if (action == MotionEvent.ACTION_MOVE) changed = first;
+        if (changed < 0) return true;
+        sendTouch(action, changed);
+        if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_POINTER_UP) {
+            touchIds[changed] = -1;
+            touchX[changed] = touchY[changed] = 0;
+        }
         return true;
     }
 

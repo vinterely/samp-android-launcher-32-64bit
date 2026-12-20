@@ -106,7 +106,10 @@ public class SAMP extends GTASA implements CustomKeyboard.InputListener, HeightP
     }
 
     public void exitGame() {
-        FirebaseCrashlytics.getInstance().setCrashlyticsCollectionEnabled(false);
+        try {
+            FirebaseCrashlytics.getInstance().setCrashlyticsCollectionEnabled(false);
+        } catch (RuntimeException ignored) {
+        }
 
         finishAndRemoveTask();
         System.exit(0);
@@ -295,6 +298,25 @@ public class SAMP extends GTASA implements CustomKeyboard.InputListener, HeightP
     }
 
     private native void initializeSAMP();
+    private native void setMicAllowed(boolean allowed);
+
+    private void requestGameRefreshRate() {
+        int fps = com.glory.launcher.Preferences.getGameFps(this);
+        android.view.Display display = getWindowManager().getDefaultDisplay();
+        android.view.Display.Mode current = display.getMode();
+        android.view.Display.Mode best = current;
+        for (android.view.Display.Mode mode : display.getSupportedModes()) {
+            if (mode.getPhysicalWidth() != current.getPhysicalWidth()
+                    || mode.getPhysicalHeight() != current.getPhysicalHeight()) continue;
+            float hz = mode.getRefreshRate();
+            float chosen = best.getRefreshRate();
+            if (chosen < fps - 0.5f ? hz > chosen : hz >= fps - 0.5f && hz < chosen) best = mode;
+        }
+        WindowManager.LayoutParams params = getWindow().getAttributes();
+        params.preferredDisplayModeId = best.getModeId();
+        params.preferredRefreshRate = best.getRefreshRate();
+        getWindow().setAttributes(params);
+    }
 
     @Override
     public void onStart() {
@@ -311,7 +333,10 @@ public class SAMP extends GTASA implements CustomKeyboard.InputListener, HeightP
     @Override
     public void onResume() {
         Log.i(TAG, "**** onResume");
+        setMicAllowed(checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)
+                == android.content.pm.PackageManager.PERMISSION_GRANTED);
         super.onResume();
+        requestGameRefreshRate();
 
         setFullScreenMode();
     }
@@ -350,6 +375,7 @@ public class SAMP extends GTASA implements CustomKeyboard.InputListener, HeightP
     @Override
     public void onPause() {
         Log.i(TAG, "**** onPause");
+        setMicAllowed(false);
         super.onPause();
     }
 

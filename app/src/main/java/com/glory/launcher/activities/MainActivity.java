@@ -238,7 +238,7 @@ public class MainActivity extends AppCompatActivity {
         int remoteVerCode = manifest.getLauncher().getVersionCode();
         int currentVerCode = BuildConfig.VERSION_CODE;
 
-        if (remoteVerCode > 0 && remoteVerCode != currentVerCode) {
+        if (remoteVerCode > currentVerCode) {
             if (BuildConfig.DEBUG) {
                 Log.i(TAG, "Launcher version mismatch (DEBUG build, not blocking): " + currentVerCode + " vs " + remoteVerCode);
             } else {

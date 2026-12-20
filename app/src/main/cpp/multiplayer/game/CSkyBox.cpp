@@ -1,5 +1,5 @@
 //
-// Created by GLORY TEAM.
+// Created by GLORY on 10.01.2026.
 //
 #include "CSkyBox.h"
 #include "main.h"

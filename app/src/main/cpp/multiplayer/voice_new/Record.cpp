@@ -196,6 +196,9 @@ bool Record::Init(const uint32_t bitrate) noexcept
     Record::recordChannel = BASS_RecordStart(SV::kFrequency, 1,
                                              BASS_RECORD_PAUSE | BASS_RECORD_ECHOCANCEL | BASS_RECORD_AGC, nullptr, nullptr);
 
+    if (!Record::recordChannel)
+        Record::recordChannel = BASS_RecordStart(SV::kFrequency, 1, BASS_RECORD_PAUSE, nullptr, nullptr);
+
     if(Record::recordChannel == NULL)
     {
         LogVoice("[sv:err:record:init] : failed to create record "
@@ -324,7 +327,7 @@ bool Record::StartRecording() noexcept
 
     LogVoice("[sv:dbg:record:startrecording] : channel recording starting...");
 
-    BASS_ChannelPlay(Record::recordChannel, 0);
+    if (!BASS_ChannelPlay(Record::recordChannel, 0)) return false;
     Record::recordStatus = true;
 
     return true;
@@ -351,7 +354,7 @@ void Record::StopRecording() noexcept
     LogVoice("[sv:dbg:record:stoprecording] : channel recording stoped");
 
     const auto bufferSize = BASS_ChannelGetData(Record::recordChannel, nullptr, BASS_DATA_AVAILABLE);
-    if(bufferSize == -1 && bufferSize == 0) return;
+    if(bufferSize == -1 || bufferSize == 0) return;
 
     BASS_ChannelGetData(Record::recordChannel, nullptr, bufferSize);
 }

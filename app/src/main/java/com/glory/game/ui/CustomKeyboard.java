@@ -147,11 +147,13 @@ public class CustomKeyboard {
     {
         mIsShowing = true;
 
-        mInputLayout.setVisibility(View.INVISIBLE);
-
+        mInputLayout.setVisibility(View.VISIBLE);
         mInputEt.requestFocus();
+
         InputMethodManager imm = (InputMethodManager) mContext.getSystemService(Context.INPUT_METHOD_SERVICE);
-        imm.showSoftInput(mInputEt, InputMethodManager.SHOW_IMPLICIT);
+        if (imm != null) {
+            imm.showSoftInput(mInputEt, InputMethodManager.SHOW_IMPLICIT);
+        }
 
         if(mAnimTask != null)
         {
@@ -162,8 +164,14 @@ public class CustomKeyboard {
         mAnimTask = new Runnable() {
             @Override
             public void run() {
-                mInputLayout.setVisibility(View.VISIBLE);
-                mInputEt.requestFocus();
+                if (mInputEt != null) {
+                    mInputLayout.setVisibility(View.VISIBLE);
+                    mInputEt.requestFocus();
+                    InputMethodManager imm = (InputMethodManager) mContext.getSystemService(Context.INPUT_METHOD_SERVICE);
+                    if (imm != null) {
+                        imm.showSoftInput(mInputEt, InputMethodManager.SHOW_FORCED);
+                    }
+                }
             }
         };
 

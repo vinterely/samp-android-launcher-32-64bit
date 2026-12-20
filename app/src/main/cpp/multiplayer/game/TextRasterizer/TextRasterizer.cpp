@@ -146,12 +146,13 @@ void CTextRasterizer::FillBitmapWithColor(CColor& colValue) {
 }
 
 void CTextRasterizer::DrawBitmap(const uint8_t* pSource, uint32_t uiDestX, uint32_t uiDestY, uint32_t uiSrcX, uint32_t uiSrcY, uint32_t uiWidth, uint32_t uiHeight, uint32_t uiDestStride, uint32_t uiSourceStride, CColor& colValue) {
+	if (!m_pBitmap || !pSource) return;
 	for (uint32_t uiCurLine = 0; uiCurLine < uiHeight; uiCurLine++) {
 		for (uint32_t uiCurRow = 0; uiCurRow < uiWidth; uiCurRow++) {
 			const uint32_t uiDestOffset = (uiDestY + uiCurLine) * uiDestStride + uiDestX + uiCurRow;
 			const uint32_t uiSourceOffset = (uiSrcY + uiCurLine) * uiSourceStride + uiSrcX + uiCurRow;
 
-			if (uiDestOffset > m_uiBitmapSize) {
+			if (uiDestOffset >= m_uiBitmapSize) {
 				break;
 			}
 

@@ -1,5 +1,5 @@
 //
-// Created by GLORY TEAM.
+// Created by x1y2z on 02.05.2024.
 //
 
 #include "p2core.h"

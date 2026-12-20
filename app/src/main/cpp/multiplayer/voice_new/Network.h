@@ -1,6 +1,7 @@
 #pragma once
 
 #include <deque>
+#include <atomic>
 #include "../vendor/RakNet/BitStream.h"
 #include "../vendor/RakNet/RakClient.h"
 
@@ -77,7 +78,7 @@ private:
     static inline bool initStatus {false};
 
     static inline int socketHandle {INVALID_SOCKET};
-    static inline int connectionStatus {ConnectionStatus::Disconnected};
+    static inline std::atomic<int> connectionStatus {ConnectionStatus::Disconnected};
     static inline std::thread voiceThread;
     static inline std::string serverIp;
     static inline uint32_t serverKey {NULL};

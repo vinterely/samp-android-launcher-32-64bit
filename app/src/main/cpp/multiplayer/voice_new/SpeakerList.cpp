@@ -22,17 +22,6 @@ bool SpeakerList::Init() noexcept
     if(SpeakerList::initStatus)
         return false;
 
-    try
-    {
-        SpeakerList::tSpeakerIcon = (RwTexture*)CUtil::LoadTextureFromDB("samp", "speaker");
-    }
-    catch (const std::exception& exception)
-    {
-        LogVoice("[sv:err:speakerlist:init] : failed to create speaker icon");
-        SpeakerList::tSpeakerIcon = nullptr;
-        return false;
-    }
-
     if(!PluginConfig::IsSpeakerLoaded())
     {
         PluginConfig::SetSpeakerLoaded(true);
@@ -70,7 +59,7 @@ void SpeakerList::Hide() noexcept
 
 void SpeakerList::Render()
 {
-    if(!SpeakerList::initStatus || !SpeakerList::IsShowed())
+    if(!pNetGame || !pUI || !pNetGame->GetPlayerPool() || !initStatus || !IsShowed())
         return;
 
     if(!pNetGame) return;
@@ -78,13 +67,15 @@ void SpeakerList::Render()
     CPlayerPool *pPlayerPool = pNetGame->GetPlayerPool();
     if(!pPlayerPool) return;
 
-    int curTextLine;
+    int curTextLine = 0;
     char szText[64], szText2[64];
     //ImVec2 textPos = ImVec2(pUI->ScaleX(24), pUI->ScaleY(480));
-    ImVec2 textPos = ImVec2(0/*24.0f*/, 530.0f);
+    const float left = pUI->GetFontSize() * 0.4f;
+    ImVec2 textPos(left, ImGui::GetIO().DisplaySize.y * 0.55f);
 
     for(PLAYERID playerId { 0 }; playerId < MAX_PLAYERS; ++playerId)
     {
+        if (playerStreams[playerId].empty()) continue;
         CRemotePlayer* pPlayer = pPlayerPool->GetAt(playerId);
         if(pPlayer && pPlayer->IsActive())
         {
@@ -98,10 +89,6 @@ void SpeakerList::Render()
                     {
                         for(const auto& playerStream : SpeakerList::playerStreams[playerId])
                         {
-                            if (pAudioStream)
-                            {
-                                pAudioStream->Stop(true);
-                            }
                             if(playerStream.second.GetType() == StreamType::LocalStreamAtPlayer)
                             {
                                 CVector VecPos;
@@ -119,17 +106,13 @@ void SpeakerList::Render()
 
                         if(curTextLine < 4 && playerName && strlen(playerName))
                         {
-                            if (pAudioStream)
-                            {
-                                pAudioStream->Stop(true);
-                            }
                             ImVec2 a = ImVec2(textPos.x, textPos.y);
                             ImVec2 b = ImVec2(textPos.x + pUI->GetFontSize() / 2, textPos.y + pUI->GetFontSize() / 2);
-                            ImGui::GetBackgroundDrawList()->AddImage((ImTextureID)SpeakerList::tSpeakerIcon->raster, a, b);
+                            DrawVoiceIcon(a, b, MicState::Transmitting);
                             
                             ImGui::PushFontOutline(0xFF000000, 2);
-                            textPos.x = pUI->GetFontSize();
-                            sprintf(szText, "%s (ID: %d) ", playerName, playerId);
+                            textPos.x = left + pUI->GetFontSize();
+                            snprintf(szText, sizeof(szText), "%s (ID: %d) ", playerName, playerId);
                             pUI->renderer()->drawText(textPos, 0xFFFFFFFF, szText, true, pUI->GetFontSize() / 2);
                             ImGui::PopFontOutline();
 
@@ -140,12 +123,12 @@ void SpeakerList::Render()
 
                                 ImGui::PushFontOutline(0xFF000000, 2);
                                 textPos.x = ImGui::CalcTextSize(szText).x;//1.6;
-                                sprintf(szText2, "[%s]", streamInfo.second.GetName().c_str());
+                                snprintf(szText2, sizeof(szText2), "[%s]", streamInfo.second.GetName().c_str());
                                 pUI->renderer()->drawText(textPos, streamInfo.second.GetColor(), szText2, true, pUI->GetFontSize() / 2);
                                 ImGui::PopFontOutline();
                             }
 
-                            textPos.x -= ImGui::CalcTextSize(szText).x;// 1.7;
+                            textPos.x = left;
                             textPos.y += pUI->GetFontSize();
 
                             curTextLine++;
@@ -166,9 +149,10 @@ void SpeakerList::Draw(CVector* vec, float fDist)
 	TagPos.z = vec->z;
 	TagPos.z += 0.25f + (fDist * 0.0475f);
 
-	CVector Out;
+	CVector Out{};
+    float projectedWidth = 0.f, projectedHeight = 0.f;
 	// CSprite::CalcScreenCoors
-    ((void (*)(CVector*, CVector*, float*, float*, bool, bool))(g_libGTASA + (VER_x32 ? 0x005C57E8 + 1 : 0x6E9DF8)))(&TagPos, &Out, 0, 0, 0, 0);
+    ((void (*)(CVector*, CVector*, float*, float*, bool, bool))(g_libGTASA + (VER_x32 ? 0x005C57E8 + 1 : 0x6E9DF8)))(&TagPos, &Out, &projectedWidth, &projectedHeight, false, false);
 	if(Out.z < 1.0f)
 		return;
 
@@ -178,7 +162,7 @@ void SpeakerList::Draw(CVector* vec, float fDist)
 
     ImVec2 a = ImVec2(pos.x, pos.y);
     ImVec2 b = ImVec2(pos.x + PluginConfig::kDefValSpeakerIconSize, pos.y + PluginConfig::kDefValSpeakerIconSize);
-    ImGui::GetBackgroundDrawList()->AddImage((ImTextureID)SpeakerList::tSpeakerIcon->raster, a, b);
+    DrawVoiceIcon(a, b, MicState::Transmitting);
 }
 
 void SpeakerList::OnSpeakerPlay(const Stream& stream, const uint16_t speaker) noexcept

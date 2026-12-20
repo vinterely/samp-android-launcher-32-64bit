@@ -1,3 +1,6 @@
+#include "game/Models/ModelInfo.h"
+#include "game/Streaming.h"
+#include "RealCarModels.h"
 #include "../main.h"
 #include "../game/game.h"
 #include "netgame.h"
@@ -161,9 +164,9 @@ void InitGame(RPCParameters* rpcParams)
 	pPlayerPool->GetLocalPlayer()->HandleClassSelection();
 
 	
-	if (pUI) {
-		pUI->voicebutton()->setVisible(true);
-	}
+	// A crossed mic means the voice handshake or recorder is not ready yet.
+    if (pUI && pUI->voicebutton() && pSettings)
+        pUI->voicebutton()->setVisible(pSettings->Get().bVoiceChatEnable);
 
 	/*if (pVoice && pVoice->recorder()->active())
 	{
@@ -718,7 +721,7 @@ void WorldVehicleAdd(RPCParameters* rpcParams)
     if (!pVehiclePool) return;
 
     memset(&VehicleInfo, 0, sizeof(NEW_VEHICLE));
-    bsData.Read((char*)&VehicleInfo, sizeof(NEW_VEHICLE));
+    if (iBitLength < sizeof(NEW_VEHICLE) * 8 || !bsData.Read((char*)&VehicleInfo, sizeof(NEW_VEHICLE))) return;
 
     Log::addParameter("VehicleInfo.iVehicleType", VehicleInfo.iVehicleType);
     Log::addParameter("VehicleInfo.VehicleID", VehicleInfo.VehicleID);
@@ -731,16 +734,25 @@ void WorldVehicleAdd(RPCParameters* rpcParams)
     Log::addParameter("VehicleInfo.iBodyColor2", VehicleInfo.iBodyColor2);
     Log::addParameter("VehicleInfo.bytePaintJob", VehicleInfo.bytePaintJob);
 
-    // Custom models support: allow IDs 400-611 (default) and 11000+ (custom)
-    if(VehicleInfo.iVehicleType < 400 || 
-       (VehicleInfo.iVehicleType > 611 && VehicleInfo.iVehicleType < 11000 && VehicleInfo.iVehicleType != 12596)) {
-        return;
-    }
-
-    if (!pVehiclePool->New(&VehicleInfo)) {
+    if (VehicleInfo.VehicleID >= MAX_VEHICLES) return;
+    const int requested = VehicleInfo.iVehicleType;
+    const char* fallback = nullptr;
+    auto create = [&](int model) {
+        if (!CModelInfo::IsVehicleModel(model)) return false;
+        const auto& stream = CStreaming::GetInfo(model);
+        // TryLoadModel can resolve an unindexed DFF from custom.img on demand.
+        if (model <= 611 && !stream.IsLoaded() && !stream.HasCdPosnAndSize()) return false;
+        VehicleInfo.iVehicleType = model;
+        return pVehiclePool->New(&VehicleInfo);
+    };
+    if (!RealCar::spawn(requested, create, fallback)) {
         Log::traceLastFunc("Vehicle creation failed");
         return;
     }
+    pVehiclePool->fallbackName[VehicleInfo.VehicleID] = fallback;
+    if (requested > 611)
+        LOGI("RealCar id=%u requested=%d rendered=%d fallback=%d",
+             unsigned(VehicleInfo.VehicleID), requested, VehicleInfo.iVehicleType, int(fallback != nullptr));
 
     CVehicle* pVehicle = pVehiclePool->GetAt(VehicleInfo.VehicleID);
     if (!pVehicle) {

@@ -91,220 +91,30 @@ void Plugin::OnExitGame() noexcept
     Playback::Free();
 }
 
-int MicType = 1; //1. classbutton 2. imgui
-/*void Plugin::MainLoop()
+namespace {
+    std::atomic<bool> resetTalk{false};
+    std::atomic<bool> micAllowed{false};
+    bool keyDown = false;
+    bool recorderReady = false;
+    bool voiceConnected = false;
+    uint32_t serverBitrate = 0;
+    uint32_t nextRetry = 0;
+}
+
+extern "C" JNIEXPORT void JNICALL Java_com_glory_game_SAMP_setMicAllowed(JNIEnv*, jobject, jboolean allowed)
 {
-    if(!Samp::IsLoaded()) return;
+    micAllowed.store(allowed == JNI_TRUE);
+    if (!allowed) resetTalk.store(true);
+}
 
-    while(const auto controlPacket = Network::ReceiveControlPacket())
-    {
-        Plugin::ControlPacketHandler(*&*controlPacket);
-    }
-
-    while(const auto voicePacket = Network::ReceiveVoicePacket())
-    {
-        const auto& voicePacketRef = *voicePacket;
-
-        const auto iter = Plugin::streamTable.find(voicePacketRef->stream);
-        if(iter == Plugin::streamTable.end()) continue;
-
-        iter->second->Push(*&voicePacketRef);
-    }
-
-    for(const auto& stream : Plugin::streamTable)
-        stream.second->Tick();
-
-    Playback::Tick();
-    Record::Tick();
-
-    int defaultKey = 0x42;
-
-
-    //
-    if(MicroIcon::IsShowed())
-    {
-        if (MicType == 1)
-        {
-            if (!Plugin::muteStatus)
-            {
-                //button voice
-                VoiceButton* vbutton = pUI->voicebutton();
-                if (vbutton->recording() && Plugin::recordStatus == 0)
-                {
-                    if (pAudioStream)
-                    {
-                        pAudioStream->Stop(true);
-                    }
-                    if (PluginConfig::GetMicroEnable())
-                    {
-                        LogVoice("[sv:dbg:plugin] : activation key(%hhu) pressed", defaultKey);
-
-                        if (!Plugin::recordBusy)
-                        {
-                            Plugin::recordStatus = true;
-                            Record::StartRecording();
-                        }
-
-                        SV::PressKeyPacket pressKeyPacket{};
-
-                        pressKeyPacket.keyId = defaultKey;
-
-                        if (!Network::SendControlPacket(SV::ControlPacketType::pressKey, &pressKeyPacket, sizeof(pressKeyPacket)))
-                            LogVoice("[sv:err:main:HookWndProc] : failed to send PressKey packet");
-                    }
-                }
-                if (!vbutton->recording() && Plugin::recordStatus == 1)
-                {
-                    if (PluginConfig::GetMicroEnable())
-                    {
-                        LogVoice("[sv:dbg:plugin] : activation key(%hhu) released", defaultKey);
-
-                        if (!Plugin::recordBusy)
-                        {
-                            Plugin::recordStatus = false;
-                        }
-
-                        SV::ReleaseKeyPacket releaseKeyPacket{};
-
-                        releaseKeyPacket.keyId = defaultKey;
-
-                        if (!Network::SendControlPacket(SV::ControlPacketType::releaseKey, &releaseKeyPacket, sizeof(releaseKeyPacket)))
-                            LogVoice("[sv:err:main:HookWndProc] : failed to send ReleaseKey packet");
-                    }
-                }
-            }
-            else
-            {
-
-            }
-        }
-        if (MicType == 2)
-        {
-            ImGuiIO& io = ImGui::GetIO();
-
-            ImGui::PushStyleColor(ImGuiCol_Button, (ImVec4)ImColor(0x00, 0x00, 0x00, 0x00).Value);
-            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, (ImVec4)ImColor(0x00, 0x00, 0x00, 0x00).Value);
-            ImGui::PushStyleColor(ImGuiCol_ButtonActive, (ImVec4)ImColor(0x00, 0x00, 0x00, 0x00).Value);
-
-            ImGuiStyle style;
-            style.FrameBorderSize = ImGui::GetStyle().FrameBorderSize;
-            ImGui::GetStyle().FrameBorderSize = 0.0f;
-
-            ImGui::Begin("VoiceButton", nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoSavedSettings);
-
-            ImVec2 vecButSize = ImVec2(MicroIcon::kBaseIconSize * 4 + 3.0f, MicroIcon::kBaseIconSize * 4);//*7 and *3 //absolutePosition()
-
-            if (!Plugin::muteStatus)
-            {
-                if (Plugin::MicPress > 1) {
-                    Plugin::MicPress--;
-                }
-                if (ImGui::ImageButton(Plugin::recordStatus ? (ImTextureID)MicroIcon::tActiveIcon->raster : (ImTextureID)MicroIcon::tPassiveIcon->raster, vecButSize))
-                {
-                    if (PluginConfig::GetMicroEnable())
-                    {
-                        if (pAudioStream)
-                        {
-                            pAudioStream->Stop(true);
-                        }
-                        if (!Plugin::recordStatus)
-                        {
-                            LogVoice("[sv:dbg:plugin] : activation key(%hhu) pressed", defaultKey);
-
-                            if (!Plugin::recordBusy)
-                            {
-                                Plugin::recordStatus = true;
-                                Record::StartRecording();
-                                if (Plugin::MicPress == 0) {
-                                    Plugin::MicPress = 30;
-                                }
-                            }
-
-                            SV::PressKeyPacket pressKeyPacket{};
-
-                            pressKeyPacket.keyId = defaultKey;
-
-                            if (!Network::SendControlPacket(SV::ControlPacketType::pressKey, &pressKeyPacket, sizeof(pressKeyPacket)))
-                                LogVoice("[sv:err:main:HookWndProc] : failed to send PressKey packet");
-                        }
-                        else
-                        {
-                            LogVoice("[sv:dbg:plugin] : activation key(%hhu) released", defaultKey);
-
-                            if (!Plugin::recordBusy)
-                            {
-                                Plugin::recordStatus = false;
-                            }
-
-                            SV::ReleaseKeyPacket releaseKeyPacket{};
-
-                            releaseKeyPacket.keyId = defaultKey;
-
-                            if (!Network::SendControlPacket(SV::ControlPacketType::releaseKey, &releaseKeyPacket, sizeof(releaseKeyPacket)))
-                                LogVoice("[sv:err:main:HookWndProc] : failed to send ReleaseKey packet");
-                        }
-                    }
-                }
-                if (Plugin::MicPress == 1)
-                {
-                    LogVoice("[sv:dbg:plugin] : activation key(%hhu) released", defaultKey);
-
-                    if (!Plugin::recordBusy)
-                    {
-                        Plugin::recordStatus = false;
-                        Plugin::MicPress = 0;
-                    }
-
-                    SV::ReleaseKeyPacket releaseKeyPacket{};
-
-                    releaseKeyPacket.keyId = defaultKey;
-
-                    if (!Network::SendControlPacket(SV::ControlPacketType::releaseKey, &releaseKeyPacket, sizeof(releaseKeyPacket)))
-                        LogVoice("[sv:err:main:HookWndProc] : failed to send ReleaseKey packet");
-                }
-            }
-            else
-            {
-                if (ImGui::ImageButton((ImTextureID)MicroIcon::tMutedIcon->raster, vecButSize))
-                {
-                    // ~ none
-                }
-            }
-
-            ImGui::SetWindowSize(ImVec2(-1, -1));
-
-            //MyLog2("io.DisplaySize.x %f x io.DisplaySize.y %f", io.DisplaySize.x, io.DisplaySize.y);
-            ImGui::SetWindowPos(ImVec2(io.DisplaySize.x / 1.3 - vecButSize.x, io.DisplaySize.y / 1.5 - vecButSize.y * 3));
-            //ImGui::SetWindowPos(ImVec2(1520.0f, 430.0f));
-            ImGui::End();
-
-            ImGui::PopStyleColor(3);
-            ImGui::GetStyle().FrameBorderSize = style.FrameBorderSize;
-        }
-    }
-
-    uint8_t frameBuffer[Network::kMaxVoiceDataSize];
-    if(const auto frameSize = Record::GetFrame(frameBuffer, sizeof(frameBuffer)))
-    {
-        if(!Network::SendVoicePacket(frameBuffer, frameSize))
-            LogVoice("[sv:err:plugin] : failed to send voice packet");
-
-        if(!Plugin::recordStatus)
-        {
-            Record::StopRecording();
-            Network::EndSequence();
-        }
-    }
-}*/
-
-uint32_t lasttickmicro = GetTickCount();
 void Plugin::MainLoop()
 {
     if(!Samp::IsLoaded()) return;
 
     while(const auto controlPacket = Network::ReceiveControlPacket())
     {
-        Plugin::ControlPacketHandler(*&*controlPacket);
+        std::unique_ptr<ControlPacket> packet(controlPacket);
+        Plugin::ControlPacketHandler(*packet);
     }
 
     while(const auto voicePacket = Network::ReceiveVoicePacket())
@@ -323,42 +133,55 @@ void Plugin::MainLoop()
     Playback::Tick();
     Record::Tick();
 
-    int defaultKey = 0x42;
-
-    if(!Plugin::muteStatus)
-    {
-        if(Plugin::recordStatus)
-        {
-            if(GetTickCount() - lasttickmicro >= 20000) {
-                LogVoice("[sv:dbg:plugin] : activation key(%hhu) released timeout", defaultKey);
-
-                if (!Plugin::recordBusy) {
-                    Plugin::recordStatus = false;
-                }
-
-                SV::ReleaseKeyPacket releaseKeyPacket{};
-
-                releaseKeyPacket.keyId = defaultKey;
-
-                if (!Network::SendControlPacket(SV::ControlPacketType::releaseKey,
-                                                &releaseKeyPacket, sizeof(releaseKeyPacket)))
-                    LogVoice("[sv:err:main:HookWndProc] : failed to send ReleaseKey packet");
-                lasttickmicro = GetTickCount();
+    auto* button = pUI ? pUI->voicebutton() : nullptr;
+    const auto now = GetTickCount();
+    const bool allowed = micAllowed.load();
+    if (voiceConnected && allowed && !recorderReady && static_cast<int32_t>(now - nextRetry) >= 0) {
+        recorderReady = Record::Init(serverBitrate);
+        nextRetry = now + 10000;
+    }
+    const bool available = voiceConnected && recorderReady && allowed && !muteStatus;
+    if (button) button->setState(available ? MicState::Ready : MicState::Unavailable);
+    if (resetTalk.exchange(false) || !pUI || !pUI->visible() || !available) {
+        if (button) button->setRecording(false);
+    }
+    const bool requested = available && button && button->visible() && button->recording();
+    const int configured = pSettings->Get().iVoiceChatKey;
+    const uint8_t key = configured > 0 && configured <= 255 ? configured : 0x42;
+    if (requested && !keyDown) {
+        SV::PressKeyPacket press{key};
+        const bool started = Record::StartRecording();
+        if (started &&
+            Network::SendControlPacket(SV::ControlPacketType::pressKey, &press, sizeof(press))) {
+            keyDown = recordStatus = true;
+        } else {
+            button->setRecording(false);
+            if (!started) {
+                Record::Free();
+                recorderReady = false;
+                nextRetry = now + 2000;
+                button->setState(MicState::Unavailable);
+            } else {
+                Record::StopRecording();
             }
         }
     }
-    uint8_t frameBuffer[Network::kMaxVoiceDataSize];
-    if(const auto frameSize = Record::GetFrame(frameBuffer, sizeof(frameBuffer)))
-    {
-        if(!Network::SendVoicePacket(frameBuffer, frameSize))
-            LogVoice("[sv:err:plugin] : failed to send voice packet");
-
-        if(!Plugin::recordStatus)
-        {
+    if (!requested && keyDown) {
+        SV::ReleaseKeyPacket release{key};
+        Network::SendControlPacket(SV::ControlPacketType::releaseKey, &release, sizeof(release));
+        keyDown = recordStatus = recordBusy = false;
+    }
+    if (!recordStatus || !requested) {
+        if (Record::IsRecording()) {
             Record::StopRecording();
             Network::EndSequence();
         }
+        return;
     }
+    if (button && Record::IsRecording()) button->setState(MicState::Transmitting);
+    uint8_t frameBuffer[Network::kMaxVoiceDataSize];
+    if (const auto size = Record::GetFrame(frameBuffer, sizeof(frameBuffer)))
+        Network::SendVoicePacket(frameBuffer, size);
 
 }
 
@@ -371,14 +194,19 @@ void Plugin::PluginConnectHandler(SV::ConnectPacket& connectStruct)
 {
     connectStruct.signature = SV::kSignature;
     connectStruct.version = SV::kVersion;
-    connectStruct.micro = Record::HasMicro();
+    connectStruct.micro = micAllowed.load() && Record::HasMicro();
 }
 
 bool Plugin::PluginInitHandler(const SV::PluginInitPacket& initPacket)
 {
     Plugin::muteStatus = initPacket.mute;
 
-    if(!Record::Init(initPacket.bitrate))
+    voiceConnected = true;
+    serverBitrate = initPacket.bitrate;
+    recorderReady = micAllowed.load() && Record::Init(serverBitrate);
+    nextRetry = GetTickCount() + (micAllowed.load() ? 10000 : 0);
+    if (pUI && pUI->voicebutton()) pUI->voicebutton()->setVisible(true);
+    if (!recorderReady)
     {
         LogVoice("[sv:inf:plugin:packet:init] : failed init record");
     }
@@ -418,10 +246,7 @@ void Plugin::ControlPacketHandler(const ControlPacket& controlPacket)
 
             if(Plugin::muteStatus) break;
 
-            Plugin::recordBusy = true;
-            Plugin::recordStatus = true;
-
-            Record::StartRecording();
+            if (keyDown) recordBusy = recordStatus = Record::IsRecording() || Record::StartRecording();
         } 
         break;
         case SV::ControlPacketType::stopRecord:
@@ -429,6 +254,7 @@ void Plugin::ControlPacketHandler(const ControlPacket& controlPacket)
             if(controlPacket.length != 0) break;
 
             LogVoice("[sv:dbg:plugin:stoprecord]");
+            if (pUI && pUI->voicebutton()) pUI->voicebutton()->setRecording(false);
 
             if(Plugin::muteStatus) break;
 
@@ -476,6 +302,7 @@ void Plugin::ControlPacketHandler(const ControlPacket& controlPacket)
             LogVoice("[sv:dbg:plugin:creategstream] : stream(%p), color(0x%x), name(%s)",
                 stData.stream, stData.color, stData.color ? stData.name : "");
 
+            if (streamTable.size() >= 512 && !streamTable.count(stData.stream)) break;
             const auto& streamPtr = Plugin::streamTable[stData.stream] =
                 MakeGlobalStream(stData.color, stData.name);
 
@@ -493,6 +320,7 @@ void Plugin::ControlPacketHandler(const ControlPacket& controlPacket)
                 stData.stream, stData.distance, stData.position.x, stData.position.y, stData.position.z,
                 stData.color, stData.color ? stData.name : "");
 
+            if (streamTable.size() >= 512 && !streamTable.count(stData.stream)) break;
             const auto& streamPtr = Plugin::streamTable[stData.stream] =
                 MakeStreamAtPoint(stData.color, stData.name, stData.distance, stData.position);
 
@@ -510,6 +338,7 @@ void Plugin::ControlPacketHandler(const ControlPacket& controlPacket)
                 stData.stream, stData.distance, stData.target,
                 stData.color, stData.color ? stData.name : "");
 
+            if (streamTable.size() >= 512 && !streamTable.count(stData.stream)) break;
             const auto& streamPtr = Plugin::streamTable[stData.stream] =
                 MakeStreamAtVehicle(stData.color, stData.name, stData.distance, stData.target);
 
@@ -527,6 +356,7 @@ void Plugin::ControlPacketHandler(const ControlPacket& controlPacket)
                 stData.stream, stData.distance, stData.target,
                 stData.color, stData.color ? stData.name : "");
 
+            if (streamTable.size() >= 512 && !streamTable.count(stData.stream)) break;
             const auto& streamPtr = Plugin::streamTable[stData.stream] =
                 MakeStreamAtPlayer(stData.color, stData.name, stData.distance, stData.target);
 
@@ -544,6 +374,7 @@ void Plugin::ControlPacketHandler(const ControlPacket& controlPacket)
                 stData.stream, stData.distance, stData.target,
                 stData.color, stData.color ? stData.name : "");
 
+            if (streamTable.size() >= 512 && !streamTable.count(stData.stream)) break;
             const auto& streamPtr = Plugin::streamTable[stData.stream] =
                 MakeStreamAtObject(stData.color, stData.name, stData.distance, stData.target);
 
@@ -562,7 +393,7 @@ void Plugin::ControlPacketHandler(const ControlPacket& controlPacket)
             const auto iter = Plugin::streamTable.find(stData.stream);
             if(iter == Plugin::streamTable.end()) break;
 
-            static_cast<LocalStream*>(iter->second.get())->SetDistance(stData.distance);
+            if (auto* local = dynamic_cast<LocalStream*>(iter->second.get())) local->SetDistance(stData.distance);
         } 
         break;
         case SV::ControlPacketType::updateLPStreamPosition:
@@ -576,7 +407,7 @@ void Plugin::ControlPacketHandler(const ControlPacket& controlPacket)
             const auto iter = Plugin::streamTable.find(stData.stream);
             if(iter == Plugin::streamTable.end()) break;
 
-            static_cast<StreamAtPoint*>(iter->second.get())->SetPosition(stData.position);
+            if (auto* point = dynamic_cast<StreamAtPoint*>(iter->second.get())) point->SetPosition(stData.position);
         } 
         break;
         case SV::ControlPacketType::deleteStream:
@@ -653,6 +484,11 @@ void Plugin::ControlPacketHandler(const ControlPacket& controlPacket)
 
 void Plugin::DisconnectHandler()
 {
+    keyDown = recorderReady = voiceConnected = false;
+    if (pUI && pUI->voicebutton()) {
+        pUI->voicebutton()->setState(MicState::Unavailable);
+        pUI->voicebutton()->setVisible(false);
+    }
     Plugin::streamTable.clear();
 
     Plugin::muteStatus = false;

@@ -13,16 +13,15 @@ CSettings::CSettings()
 {
     FLog("Loading settings..");
 
-    char buff[0x7F];
-    sprintf(buff, "%sSAMP/settings.ini", g_pszStorage);
+    char buff[1024];
+    snprintf(buff, sizeof(buff), "%sSAMP/settings.ini", g_pszStorage ? g_pszStorage : "");
 
     INIReader reader(buff);
 
     if(reader.ParseError() < 0)
     {
         FLog("Error: can't load %s", buff);
-        std::terminate();
-        return;
+        FLog("Using default settings");
     }
 
     // client
@@ -44,7 +43,7 @@ CSettings::CSettings()
     m_Settings.bOnline = reader.GetBoolean("debug", "online", false);
 
     // gui
-    length = reader.Get("gui", "Font", "arial.ttf").copy(m_Settings.szFont, MAX_SETTINGS_STRING);
+    length = reader.Get("gui", "Font", "arial.ttf").copy(m_Settings.szFont, sizeof(m_Settings.szFont) - 1);
     m_Settings.szFont[length] = '\0';
     float rawFont = reader.GetReal("gui", "FontSize", 20.0f);
     if (rawFont > 36.0f || rawFont < 14.0f) rawFont = 20.0f;
@@ -90,11 +89,12 @@ CSettings::CSettings()
     m_Settings.fVoiceChatPosX = reader.GetReal("gui", "VoiceChatPosX", 1520.0f);
     m_Settings.fVoiceChatPosY = reader.GetReal("gui", "VoiceChatPosY", 480.0f);
 
-    m_Settings.iAndroidKeyboard = reader.GetBoolean("gui", "androidkeyboard", false);
+    m_Settings.iAndroidKeyboard = reader.GetBoolean("gui", "androidkeyboard", true);
     m_Settings.iFirstPerson = reader.GetBoolean("gui", "firstperson", true);
     m_Settings.iCutout = reader.GetBoolean("gui", "cutout", false);
     m_Settings.iFPSCounter = reader.GetBoolean("gui", "fps", false);
-    m_Settings.iFPSCount = reader.GetInteger("gui", "FPSLimit", 60);
+    const auto fps = reader.GetInteger("gui", "FPSLimit", 60);
+    m_Settings.iFPSCount = (fps == 30 || fps == 90 || fps == 120) ? fps : 60;
     m_Settings.iHPArmourText = reader.GetBoolean("gui", "hparmourtext", false);
     m_Settings.iOutfitGuns = reader.GetBoolean("gui", "outfitguns", false);
     m_Settings.iPCMoney = reader.GetBoolean("gui", "pcmoney", false);
@@ -135,8 +135,8 @@ CSettings::~CSettings()
 
 void CSettings::SaveSettings()
 {
-    char buff[0x7F];
-    sprintf(buff, "%sSAMP/settings.ini", g_pszStorage);
+    char buff[1024];
+    snprintf(buff, sizeof(buff), "%sSAMP/settings.ini", g_pszStorage ? g_pszStorage : "");
 
     CSimpleIniA ini;
     ini.SetUnicode(true);

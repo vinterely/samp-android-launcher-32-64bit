@@ -93,6 +93,9 @@ int GetAnimIdxByName(const char* szName);
 bool IsGameEntityArePlaceable(CEntityGTA *pEntity);
 
 void HideEntity(CEntityGTA *pEntity);
+bool ShouldRemoveBuilding(uint16_t modelId, const CVector& pos);
+bool IsSampServerObject(CEntityGTA *pEntity);
+void ResetRemoveBuildings();
 void RemoveBuilding(uint32_t dwModel, RwV3d vecPos, float fRange);
 void RemoveObjectInRange(int iModel, RwV3d vecPos, float fRange);
 void RemoveOccludersInRadius(RwV3d vecPos, float fRadius);
@@ -100,6 +103,19 @@ void RemoveOccludersInRadius(RwV3d vecPos, float fRadius);
 RwTexture* LoadTextureFromTxd(const char* txdname, const char* texturename);
 uintptr_t LoadTexture(const char* texname);
 
+struct SavedObjectMaterials {
+    static constexpr int MAX_ATOMICS = 8;
+    static constexpr int MAX_MATERIALS = 16;
+    int atomicCount = 0;
+    struct AtomicEntry {
+        RpGeometry* geometry = nullptr;
+        int numMaterials = 0;
+        RwTexture* origTextures[MAX_MATERIALS] = {};
+    } atomics[MAX_ATOMICS];
+};
+
+void ApplyAndSaveObjectMaterials(RwFrame* frame, CObject* pObject, SavedObjectMaterials* saved);
+void RestoreObjectMaterials(SavedObjectMaterials* saved);
 RpAtomic* ObjectMaterialCallBack(RpAtomic* rpAtomic, CObject* pObject);
 RpAtomic* ObjectMaterialTextCallBack(RpAtomic* rpAtomic, CObject* pObject);
 

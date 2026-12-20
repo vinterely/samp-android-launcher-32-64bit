@@ -127,19 +127,32 @@ void CGame::ToggleThePassingOfTime(bool bOnOff)
 // 0.3.7
 void CGame::EnableClock(bool bEnable)
 {
-	/*char byteClockData[] = { '%', '0', '2', 'd', ':', '%', '0', '2', 'd', 0 };
-	CHook::UnFuck(g_libGTASA + 0x2BD618);
+	char byteClockData[] = { '%', '0', '2', 'd', ':', '%', '0', '2', 'd', 0 };
+	uintptr_t addr = g_libGTASA + (VER_x32 ? 0x2BD618 : 0x73E1DA);
+	CHook::UnFuck(addr, 16);
 
 	if (bEnable)
 	{
 		ToggleThePassingOfTime(true);
-		memcpy((void*)(g_libGTASA + 0x2BD618), byteClockData, 10);
+		m_bClockEnabled = true;
+		memcpy((void*)addr, byteClockData, 10);
+		if (VER_x32) {
+			uintptr_t addr2 = g_libGTASA + 0x60FC44;
+			CHook::UnFuck(addr2, 16);
+			memcpy((void*)addr2, byteClockData, 10);
+		}
 	}
 	else
 	{
 		ToggleThePassingOfTime(false);
-		memset((void*)(g_libGTASA + 0x2BD618), 0, 10);
-	}*/
+		m_bClockEnabled = false;
+		memset((void*)addr, 0, 10);
+		if (VER_x32) {
+			uintptr_t addr2 = g_libGTASA + 0x60FC44;
+			CHook::UnFuck(addr2, 16);
+			memset((void*)addr2, 0, 10);
+		}
+	}
 }
 // 0.3.7
 void CGame::EnableZoneNames(bool bEnable)
@@ -496,7 +509,7 @@ void CGame::EnabledAutoAim()
 CVehicle* CGame::NewVehicle(int iVehicleType, float fX, float fY, float fZ, float fRotation, bool bAddSiren)
 {
 	bool bPreloaded = false;
-	if (m_bPreloadedVehicleModels[iVehicleType - 400] == true) {
+	if (iVehicleType >= 400 && iVehicleType <= 611 && m_bPreloadedVehicleModels[iVehicleType - 400]) {
 		bPreloaded = true;
 	}
 
@@ -604,11 +617,17 @@ void CGame::EnableStuntBonus(bool bEnable)
 // 0.3.7
 void CGame::DisplayGameText(const char* szStr, int iTime, int iSize)
 {
-    ScriptCommand(&text_clear_all);
-    CFont::AsciiToGxtChar(szStr, szGameTextMessage);
+    if (iSize > 200) return;
 
-    // CMessages::AddBigMesssage
-    (( void (*)(uint16_t*, int, int))(g_libGTASA + (VER_x32 ? 0x0054C62C + 1 : 0x66C150)))(szGameTextMessage, iTime, iSize);
+    ScriptCommand(&text_clear_all);
+
+    uint16_t asciiBuf[801];
+    uint16_t txtBuf[801];
+    CFont::StringToAscii(szStr, asciiBuf);
+    CFont::AsciiToGxtCharU8(asciiBuf, txtBuf);
+
+    // CMessages::AddBigMessage - resolved by symbol (address-independent, like Alyn)
+    CHook::CallFunction<void>("_ZN9CMessages13AddBigMessageEPtjt", txtBuf, iTime, iSize);
 }
 // 0.3.7
 void CGame::AddToLocalMoney(int iAmmount)

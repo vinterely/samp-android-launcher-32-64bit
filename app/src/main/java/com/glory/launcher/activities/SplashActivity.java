@@ -41,9 +41,7 @@ public class SplashActivity extends AppCompatActivity implements EasyPermissions
     private Handler handler;
     String[] main_permissions = {
             Manifest.permission.WRITE_EXTERNAL_STORAGE,
-            Manifest.permission.READ_EXTERNAL_STORAGE,
-            Manifest.permission.MANAGE_EXTERNAL_STORAGE,
-            Manifest.permission.RECORD_AUDIO
+            Manifest.permission.READ_EXTERNAL_STORAGE
     };
     @Override
     protected void onCreate(Bundle savedInstanceState) {

@@ -1,85 +1,34 @@
+#include "ClassicHud.h"
 #include "../main.h"
 #include "../game/game.h"
 #include "../vendor/armhook/patch.h"
+
+extern "C" bool IsClassicHudMode();
 #include "vehicleColoursTable.h"
 #include "../settings.h"
 extern CSettings* pSettings;
 
-VehicleAudioPropertiesStruct VehicleAudioProperties[20000];
+
 #include "game.h"
 #include "World.h"
 #include "net/netgame.h"
 
 extern CGame* pGame;
-void readVehiclesAudioSettings()
-{
-
-    char vehicleModel[50];
-    int16_t pIndex = 0;
-
-    FILE* pFile;
-
-    char line[300];
-
-    // Zero VehicleAudioProperties
-    memset(VehicleAudioProperties, 0x00, sizeof(VehicleAudioProperties));
-
-    VehicleAudioPropertiesStruct CurrentVehicleAudioProperties;
-
-    memset(&CurrentVehicleAudioProperties, 0x0, sizeof(VehicleAudioPropertiesStruct));
-
-    char buffer[0xFF];
-    sprintf(buffer, "%sSAMP/vehicleAudioSettings.cfg", g_pszStorage);
-    pFile = fopen(buffer, "r");
-    if (!pFile)
-    {
-        //Log("Cannot read vehicleAudioSettings.cfg");
-        return;
-    }
-
-    // File exists
-    while (fgets(line, sizeof(line), pFile))
-    {
-        if (strncmp(line, ";the end", 8) == 0)
-            break;
-
-        if (line[0] == ';')
-            continue;
-
-        sscanf(line, "%s %d %d %d %d %f %f %d %f %d %d %d %d %f",
-               vehicleModel,
-               &CurrentVehicleAudioProperties.VehicleType,
-               &CurrentVehicleAudioProperties.EngineOnSound,
-               &CurrentVehicleAudioProperties.EngineOffSound,
-               &CurrentVehicleAudioProperties.field_4,
-               &CurrentVehicleAudioProperties.field_5,
-               &CurrentVehicleAudioProperties.field_6,
-               &CurrentVehicleAudioProperties.HornTon,
-               &CurrentVehicleAudioProperties.HornHigh,
-               &CurrentVehicleAudioProperties.DoorSound,
-               &CurrentVehicleAudioProperties.RadioNum,
-               &CurrentVehicleAudioProperties.RadioType,
-               &CurrentVehicleAudioProperties.field_14,
-               &CurrentVehicleAudioProperties.field_16);
-
-        ((void (*)(const char* thiz, int16_t* a2))(g_libGTASA + 0x385E38 + 1))(vehicleModel, &pIndex);
-        memcpy(&VehicleAudioProperties[pIndex-400], &CurrentVehicleAudioProperties, sizeof(VehicleAudioPropertiesStruct));
-
-
-    }
-
-    fclose(pFile);
-}
 
 void ApplyFPSPatch(uint8_t fps)
 {
 #if VER_x32
-    CHook::WriteMemory(g_libGTASA + 0x005E49E0, (uintptr_t)& fps, 1);
-	CHook::WriteMemory(g_libGTASA + 0x005E492E, (uintptr_t)& fps, 1);
+    // Thumb MOVS defaults and the conditional 20 FPS override in DoGameState.
+    for (const uintptr_t offset : {0x005E492E, 0x005E49C8, 0x005E49E0, 0x005E49E6})
+        CHook::WriteMemory(g_libGTASA + offset, &fps, sizeof(fps));
 #else
-    CHook::WriteMemory(g_libGTASA + 0x70A38C, "\xE9\x0F\x1E\x32", 4);
-    CHook::WriteMemory(g_libGTASA + 0x70A43C, "\xE8\x0F\x1E\x32", 4);
-    CHook::WriteMemory(g_libGTASA + 0x70A458, "\xE9\x0F\x1E\x32", 4);
+    // GTA 2.10 DoGameState, MOVZ Wd, #fps. Keep each destination register.
+    const uint32_t mov = 0x52800000u | (uint32_t(fps) << 5);
+    const uint32_t w9 = mov | 9u, w8 = mov | 8u;
+    CHook::WriteMemory(g_libGTASA + 0x70A38C, &w9, sizeof(w9));
+    CHook::WriteMemory(g_libGTASA + 0x70A43C, &w8, sizeof(w8));
+    CHook::WriteMemory(g_libGTASA + 0x70A458, &w9, sizeof(w9));
+    CHook::WriteMemory(g_libGTASA + 0x70A464, &w8, sizeof(w8));
 #endif
 
     FLog("New fps limit = %d", fps);
@@ -124,11 +73,17 @@ void ApplySAMPPatchesInGame()
     CHook::NOP(g_libGTASA + (VER_x32 ? 0x00437ED8 : 0x51D3F8), 2);
     CHook::NOP(g_libGTASA + (VER_x32 ? 0x00437F1A : 0x51D440), 2);
 
-    // Remove square border lines around radar in CHud::DrawRadar
-    CHook::NOP(g_libGTASA + (VER_x32 ? 0x00437F64 : 0x51D494), 2);
-    CHook::NOP(g_libGTASA + (VER_x32 ? 0x00437F94 : 0x51D4C8), 2);
-    CHook::NOP(g_libGTASA + (VER_x32 ? 0x00437FC4 : 0x51D4FC), 2);
-    CHook::NOP(g_libGTASA + (VER_x32 ? 0x00437FF0 : 0x51D52C), 2);
+    // Radar disc restoration: keep CSprite2d::Draw calls intact only for Classic HUD;
+    // in Glory HUD, remove the 4 quadrant border calls so no black square border appears around the circular ring.
+    if (!IsClassicHudMode()) {
+        CHook::NOP(g_libGTASA + (VER_x32 ? 0x00437F64 : 0x51D494), 2);
+        CHook::NOP(g_libGTASA + (VER_x32 ? 0x00437F94 : 0x51D4C8), 2);
+        CHook::NOP(g_libGTASA + (VER_x32 ? 0x00437FC4 : 0x51D4FC), 2);
+        CHook::NOP(g_libGTASA + (VER_x32 ? 0x00437FF0 : 0x51D52C), 2);
+    }
+
+    // Apply all Classic HUD patches (radar interior bypass, clock zeroing, radar state)
+    ClassicHud::ApplyPatches();
 
 //	CHook::WriteMemory(g_libGTASA + 0x00341F84, (uintptr_t)"\x00\xF0\x21\xBE", 4);
 

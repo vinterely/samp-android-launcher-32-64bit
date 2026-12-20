@@ -1,5 +1,5 @@
-//
-// Created by GLORY TEAM.
+﻿//
+// Created by x1y2z on 11.01.2023.
 //
 
 #pragma once
@@ -39,6 +39,17 @@ public:
 
     static void Register(TextureDatabaseRuntime *thiz);
     static void Unregister(TextureDatabaseRuntime *toUnregister);
+
+    // Safe temporary registration. The game keeps some databases (gta3, gta_int, txd, mobile...)
+    // registered permanently; a plain Unregister() on those removes the game's own registration
+    // and its HUD/radar/textdraw textures stop resolving.
+    // RegisterScoped returns true only if WE added the database (it was not registered before),
+    // and UnregisterScoped removes it only in that case.
+    // If the game's registered list cannot be read safely we assume "already registered"
+    // and never unregister.
+    static bool IsRegistered(TextureDatabaseRuntime *db);
+    static bool RegisterScoped(TextureDatabaseRuntime *db);
+    static void UnregisterScoped(TextureDatabaseRuntime *db, bool weRegistered);
 
     static RwTexture *GetTexture(const char *name);
 };

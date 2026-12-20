@@ -1,5 +1,5 @@
 //
-// Created by GLORY TEAM.
+// Created by x1y2z on 11.01.2023.
 //
 
 #include "Streaming.h"
@@ -15,38 +15,78 @@
 #include "Camera.h"
 #include "Renderer.h"
 #include <algorithm>
+#include <strings.h>
+#include "log.h"
+#include <cstdio>
+#include <memory>
+#include <cstring>
+#include <sys/stat.h>
 #include <functional>
 #include <vector>
 #include <iostream>
 
 extern UI *pUI;
 
+namespace {
+struct CustomDff {
+    uint32_t offset, sectors;
+    char name[24];
+};
+std::vector<CustomDff> customDffs;
+int customSlot = -1;
+bool pendingVehicleIndex = false;
+
+// Only fill missing vehicle entries after the IDEs and streaming buffers are ready.
+// Do not chain into adjacent files: the custom archive can have arbitrary order.
+void BindCustomVehicle(int id) {
+    if (customSlot < 0 || id <= 611 || id >= CModelInfo::NUM_MODEL_INFOS ||
+        customDffs.empty() || CStreaming::ms_streamingBufferSize <= 0) return;
+    auto& info = CStreaming::GetInfo(id);
+    if (info.m_nLoadState != LOADSTATE_NOT_LOADED || info.HasCdPosnAndSize()) return;
+    auto* model = CModelInfo::GetModelInfo(id);
+    if (!model || !model->m_modelName[0] ||
+        !memchr(model->m_modelName, 0, sizeof(model->m_modelName))) return;
+    const auto& file = CStreaming::ms_files[customSlot];
+    if (file.m_StreamHandle <= 0 || strcmp(file.m_szName, "TEXDB\\CUSTOM.IMG")) return;
+    auto it = std::lower_bound(customDffs.begin(), customDffs.end(), model->m_modelName,
+        [](const CustomDff& entry, const char* name) { return strcasecmp(entry.name, name) < 0; });
+    if (it == customDffs.end() || strcasecmp(it->name, model->m_modelName) ||
+        !CModelInfo::IsVehicleModel(id)) return;
+    if (it + 1 != customDffs.end() && !strcasecmp(it->name, (it + 1)->name)) return;
+    const auto capacity = uint32_t(CStreaming::ms_streamingBufferSize);
+    auto* first = CStreaming::ms_pStreamingBuffer[0];
+    auto* second = CStreaming::ms_pStreamingBuffer[1];
+    if (!first || (it->sectors > capacity &&
+        (it->sectors > 2ull * capacity || reinterpret_cast<uintptr_t>(second) !=
+         reinterpret_cast<uintptr_t>(first) + size_t(capacity) * STREAMING_SECTOR_SIZE))) return;
+    info.m_nImgId = static_cast<uint8>(customSlot);
+    info.m_nNextIndexOnCd = -1;
+    info.SetCdPosnAndSize(it->offset, it->sectors);
+    LOGI("RealCar indexed model=%d name=%s img=%d offset=%u size=%u",
+         id, it->name, customSlot, it->offset, it->sectors);
+}
+}
+
 bool CStreaming::TryLoadModel(int modelId) {
-    if (modelId == 1082) {
+    if (modelId < 0 || modelId >= CModelInfo::NUM_MODEL_INFOS || !CModelInfo::GetModelInfo(modelId) || modelId == 1082) {
         //pUI->chat()->addDebugMessage("{ff0000} Модель %d заблокирована!", modelId);
         return false;
     }
 
     auto& info = CStreaming::GetInfo(modelId);
-    if (!info.IsLoaded()) {
-        //pUI->chat()->addDebugMessage("{00ff00} Запрашивающая модель %d...", modelId);
-        CStreaming::RequestModel(modelId, STREAMING_GAME_REQUIRED | STREAMING_KEEP_IN_MEMORY);
-        CStreaming::LoadAllRequestedModels(false);
-
-        uint32_t count = 0;
-        while (!info.IsLoaded()) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(100));
-            count++;
-
-            if (count > 30) {
-                //pUI->chat()->addDebugMessage("{ff0000} Ошибка: модель %d не загрузилась вовремя!", modelId);
-                return false;
-            }
-        }
-        //pUI->chat()->addDebugMessage("{00ff00} Модель %d успешно загружена!", modelId);
-    }
-
-    return true;
+    if (info.IsLoaded()) return true;
+    if (!info.HasCdPosnAndSize()) BindCustomVehicle(modelId);
+    if (!info.HasCdPosnAndSize()) return false;
+    const bool customVehicle = modelId > 611 && CModelInfo::IsVehicleModel(modelId);
+    if (customVehicle)
+        LOGI("RealCar load begin model=%d img=%u sector=%u count=%u channelCapacity=%d",
+             modelId, unsigned(info.m_nImgId), info.m_nCdPosn, info.m_nCdSize, ms_streamingBufferSize);
+    RequestModel(modelId, STREAMING_GAME_REQUIRED | STREAMING_KEEP_IN_MEMORY);
+    LoadAllRequestedModels(false);
+    if (customVehicle)
+        LOGI("RealCar load end model=%d state=%d", modelId, int(info.m_nLoadState));
+    // Waiting on the render thread cannot advance the streaming queue.
+    return info.IsLoaded();
 }
 
 // Finishes loading all channels. (So both channels will be `IDLE` after it returns)
@@ -87,6 +127,7 @@ void CStreaming::RemoveTxdModel(int32 modelId) {
 }
 
 void CStreaming::RemoveModelIfNoRefs(int32 modelId) {
+    if (modelId < 0 || modelId >= CModelInfo::NUM_MODEL_INFOS || !CModelInfo::GetModelInfo(modelId)) return;
     CStreamingInfo& streamingInfo = GetInfo(modelId);
     if(streamingInfo.IsLoaded() && !CModelInfo::GetModelInfo(modelId)->m_nRefCount) {
         RemoveModel(modelId);
@@ -139,7 +180,8 @@ void CStreaming::RemoveModel(int32 modelId) {
                 break;
             }
         }
-        ms_memoryUsed -= STREAMING_SECTOR_SIZE * streamingInfo.GetCdSize();
+        const uint64_t bytes = uint64_t(STREAMING_SECTOR_SIZE) * streamingInfo.GetCdSize();
+        ms_memoryUsed = bytes < ms_memoryUsed ? ms_memoryUsed - bytes : 0;
     }
 
     if (streamingInfo.InList()) {
@@ -241,15 +283,49 @@ int CStreaming::AddImageToList(char const* pFileName, bool bNotPlayerImg) {
             break;
     }
 
-    if (fileIndex >= TOTAL_IMG_ARCHIVES) {
-        assert("AddImageToList");
-    }
+    if (fileIndex >= TOTAL_IMG_ARCHIVES || !pFileName ||
+        strlen(pFileName) >= sizeof(ms_files[0].m_szName)) return -1;
 
     // free slot found, load the IMG file
     strcpy(ms_files[fileIndex].m_szName, pFileName);
     ms_files[fileIndex].m_StreamHandle = CdStreamOpen(pFileName, bNotPlayerImg);
     ms_files[fileIndex].m_bNotPlayerImg = bNotPlayerImg;
     return fileIndex;
+}
+
+// Optional GTA IMG v2. Validate the directory before passing offsets to the game.
+static bool HasCustomArchive() {
+    if (!g_pszStorage) return false;
+    const auto path = std::string(g_pszStorage) + "texdb/custom.img";
+    std::unique_ptr<FILE, decltype(&fclose)> file(fopen(path.c_str(), "rb"), fclose);
+    if (!file) return false;
+    struct stat st{};
+    char signature[4];
+    uint32_t count = 0;
+    if (fstat(fileno(file.get()), &st) || st.st_size < 2048 ||
+        fread(signature, 1, 4, file.get()) != 4 || memcmp(signature, "VER2", 4) ||
+        fread(&count, sizeof(count), 1, file.get()) != 1 || !count || count > 65535)
+        return false;
+    const uint64_t firstSector = (8 + 32 * count + 2047) / 2048;
+    const uint64_t sectors = st.st_size / 2048;
+    struct Entry { uint32_t offset; uint16_t size, archiveSize; char name[24]; };
+    static_assert(sizeof(Entry) == 32);
+    for (uint32_t i = 0; i < count; ++i) {
+        Entry entry{};
+        if (fread(&entry, sizeof(entry), 1, file.get()) != 1) return false;
+        const uint64_t length = entry.archiveSize ? entry.archiveSize : entry.size;
+        if (!length || entry.offset < firstSector || entry.offset + length > sectors ||
+            !entry.name[0] || !memchr(entry.name, 0, sizeof(entry.name)) ||
+            !strchr(entry.name, '.')) return false;
+        auto* ext = strrchr(entry.name, '.');
+        if (ext == entry.name || strcasecmp(ext, ".dff")) continue;
+        if (entry.offset + length > 0x1000000ull) return false;
+        *ext = 0;
+        CustomDff dff{entry.offset, static_cast<uint32_t>(length), {}};
+        memcpy(dff.name, entry.name, sizeof(dff.name));
+        customDffs.push_back(dff);
+    }
+    return true;
 }
 
 void CStreaming::InitImageList() {
@@ -269,6 +345,16 @@ void CStreaming::InitImageList() {
     CStreaming::AddImageToList("TEXDB\\SAMP.IMG", true);
     CStreaming::AddImageToList("TEXDB\\SAMPCOL.IMG", true);
 #endif
+    customSlot = -1;
+    pendingVehicleIndex = false;
+    customDffs.clear();
+    if (HasCustomArchive()) {
+        std::sort(customDffs.begin(), customDffs.end(), [](const CustomDff& a, const CustomDff& b) {
+            return strcasecmp(a.name, b.name) < 0;
+        });
+        customSlot = AddImageToList("TEXDB\\CUSTOM.IMG", true);
+        pendingVehicleIndex = customSlot >= 0 && !customDffs.empty();
+    }
 }
 
 // Request a given model to be loaded.
@@ -367,15 +453,16 @@ void CStreaming::Update() {
     if (CTimer::GetIsPaused())
         return;
 
+    if (pendingVehicleIndex && ms_streamingBufferSize > 0 && ms_pStreamingBuffer[0]) {
+        pendingVehicleIndex = false;
+        for (int id = 612; id < CModelInfo::NUM_MODEL_INFOS; ++id)
+            if (CModelInfo::GetModelInfo(id)) BindCustomVehicle(id);
+    }
     if(!CStreaming::GetInfo(MODEL_MALE01).IsLoaded()) {
         RequestModel(MODEL_MALE01, STREAMING_KEEP_IN_MEMORY);
         CStreaming::LoadAllRequestedModels(false);
     }
     CModelInfo::GetModelInfo(MODEL_MALE01)->m_nRefCount = 999;
-
-    if(CTimer::m_snTimeInMillisecondsNonClipped % 100 == 0)
-        RemoveLeastUsedModel(STREAMING_KEEP_IN_MEMORY);
-
 
     static double previousTime{};
     const double currentTimeInSeconds = CTimer::m_snTimeInMillisecondsNonClipped / 1000.0;
@@ -405,10 +492,11 @@ void CStreaming::Update() {
 //            m_bBoatsNeeded = ThePaths.IsWaterNodeNearby(camPos, 80.0f);
 //        }
 //    }
-    if(!pNetGame || !pNetGame->GetPlayerPool()->GetLocalPlayer())
-        return;
-
-    auto pLocalPed = pNetGame->GetPlayerPool()->GetLocalPlayer()->GetPlayerPed()->m_pPed;
+    auto pool = pNetGame ? pNetGame->GetPlayerPool() : nullptr;
+    auto local = pool ? pool->GetLocalPlayer() : nullptr;
+    auto ped = local ? local->GetPlayerPed() : nullptr;
+    if (!ped || !ped->m_pPed) return;
+    auto pLocalPed = ped->m_pPed;
     const CVector& playerPos = pLocalPed->GetPosition();
 //    if (!ms_disableStreaming
 //        && !CCutsceneMgr::IsCutsceneProcessing()
@@ -423,6 +511,38 @@ void CStreaming::Update() {
 //        }
 //    }
     LoadRequestedModels();
+
+    // Schedule by elapsed game time so cleanup is independent of frame cadence.
+    const uint32_t now = CTimer::m_snTimeInMillisecondsNonClipped;
+    static uint32_t lastMove = now, lastTrim = now;
+    static CVector anchor = playerPos;
+    const float dx = playerPos.x - anchor.x, dy = playerPos.y - anchor.y, dz = playerPos.z - anchor.z;
+    if (dx*dx + dy*dy + dz*dz > 4.f) {
+        anchor = playerPos;
+        lastMove = now;
+    }
+    const bool idle = now - lastMove >= 10000u;
+    if (now - lastTrim >= (idle ? 250u : 1500u) && !ms_disableStreaming &&
+        !CRenderer::m_loadingPriority && !ms_bLoadingBigModel && !ms_numModelsRequested &&
+        ms_channel[0].IsIdle() && ms_channel[1].IsIdle()) {
+        lastTrim = now;
+        if (!idle) {
+            RemoveLeastUsedModel(STREAMING_DONTREMOVE_IN_LOADSCENE);
+        } else if (ms_memoryUsed > 25u * 1024u * 1024u && ms_pEndLoadedList && ms_startLoadedList) {
+            // At rest trim one unreferenced model only. Never evict a live world entity.
+            auto info = ms_pEndLoadedList->GetPrev();
+            for (int n = 0; n < 512 && info && info != ms_startLoadedList; ++n, info = info->GetPrev()) {
+                if (info < ms_aInfoForModel || info >= ms_aInfoForModel + RESOURCE_ID_TOTAL) break;
+                if (!info->IsLoaded() || info->AreAnyFlagsSetOutOf(STREAMING_DONTREMOVE_IN_LOADSCENE)) continue;
+                const auto id = GetModelFromInfo(info);
+                if (id == MODEL_MALE01 || GetModelType(id) != eModelType::DFF) continue;
+                auto model = CModelInfo::GetModelInfo(id);
+                if (!model || model->m_nRefCount) continue;
+                RemoveModel(id);
+                break;
+            }
+        }
+    }
 
     if (pLocalPed->IsInVehicle()) {
         CVehicleGTA* remoteVehicle = pLocalPed->pVehicle;
@@ -893,13 +1013,12 @@ void CStreaming::RetryLoadFile(int32 chIdx) {
 }
 
 void CStreaming::MakeSpaceFor(size_t memoryToCleanInBytes) {
-    auto lastmemused = ms_memoryUsed;
-    while (ms_memoryUsed >= ms_memoryAvailable - memoryToCleanInBytes) {
-        lastmemused = ms_memoryUsed;
-        if (!RemoveLeastUsedModel(0) || lastmemused == ms_memoryUsed) {
-            //  DeleteRwObjectsBehindCamera(ms_memoryAvailable - memoryToCleanInBytes);
-            return;
-        }
+    if (!ms_memoryAvailable || !memoryToCleanInBytes) return;
+    const size_t target = memoryToCleanInBytes >= ms_memoryAvailable
+        ? 0 : ms_memoryAvailable - memoryToCleanInBytes;
+    while (ms_memoryUsed > target) {
+        const auto before = ms_memoryUsed;
+        if (!RemoveLeastUsedModel(0) || ms_memoryUsed >= before) break;
     }
 }
 
@@ -916,13 +1035,17 @@ bool CStreaming::DeleteLeastUsedEntityRwObject(bool bNotOnScreen, int32 streamin
 // The name is misleading: It just removes the first model with no references.
 bool CStreaming::RemoveLeastUsedModel(int32 streamingFlags) {
 
+    if (!ms_pEndLoadedList || !ms_startLoadedList) return false;
     auto streamingInfo = ms_pEndLoadedList->GetPrev();
+    size_t visited = 0;
     for (; streamingInfo != ms_startLoadedList; streamingInfo = streamingInfo->GetPrev()) {
+        if (!streamingInfo || ++visited > RESOURCE_ID_TOTAL ||
+            streamingInfo < ms_aInfoForModel || streamingInfo >= ms_aInfoForModel + RESOURCE_ID_TOTAL) return false;
         const auto modelId = GetModelFromInfo(streamingInfo);
         if (!streamingInfo->AreAnyFlagsSetOutOf(streamingFlags)) {
             switch (GetModelType(modelId)) {
                 case eModelType::DFF: {
-                    if (!CModelInfo::GetModelInfo(modelId)->m_nRefCount) {
+                    if (CModelInfo::GetModelInfo(modelId) && !CModelInfo::GetModelInfo(modelId)->m_nRefCount) {
                         RemoveModel(modelId);
                         return true;
                     }
