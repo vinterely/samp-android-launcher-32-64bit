@@ -2,6 +2,20 @@
 
 Android launcher and native client source snapshot for independent development. The native build targets both ARM32 (`armeabi-v7a`) and ARM64 (`arm64-v8a`). This repository does **not** contain the original operator's release-signing credentials or Firebase configuration.
 
+## Screenshots — GloryRP
+
+### In-game HUDs
+
+| Glory HUD | Classic HUD |
+| :---: | :---: |
+| ![Glory HUD](docs/screenshots/glory-hud.webp) | ![Classic HUD](docs/screenshots/classic-hud.webp) |
+
+### Launcher interface
+
+| Home | Server menu | Loading screen |
+| :---: | :---: | :---: |
+| ![GloryRP launcher home](docs/screenshots/glory-launcher-home.webp) | ![GloryRP launcher menu](docs/screenshots/glory-launcher-menu.webp) | ![GloryRP loading screen](docs/screenshots/glory-launcher-loading.webp) |
+
 ## 1. Install the exact build toolchain
 
 | Component | Version / requirement |
