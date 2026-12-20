@@ -1,5 +1,5 @@
 //
-// Created by GLORY TEAM.
+// Created by admin on 17.08.2023.
 //
 
 #include "editobject.h"

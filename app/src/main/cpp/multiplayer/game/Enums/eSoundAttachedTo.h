@@ -1,5 +1,5 @@
 //
-// Created by GLORY TEAM.
+// Created by x1y2z on 19.08.2023.
 //
 
 #ifndef GLORY_ESOUNDATTACHEDTO_H

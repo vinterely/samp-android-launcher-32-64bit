@@ -21,7 +21,7 @@ protected:
     explicit Stream(uint32_t streamFlags, StreamType type, uint32_t color, std::string name) noexcept;
 
 public:
-    virtual ~Stream() noexcept = default;
+    virtual ~Stream() noexcept;
 
 public:
     const StreamInfo& GetInfo() const noexcept;

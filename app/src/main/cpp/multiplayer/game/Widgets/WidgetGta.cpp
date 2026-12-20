@@ -1,5 +1,5 @@
 //
-// Created by GLORY TEAM.
+// Created by x1y2z on 03.02.2023.
 //
 
 #include "WidgetGta.h"

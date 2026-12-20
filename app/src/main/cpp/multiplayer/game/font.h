@@ -6,6 +6,8 @@ public:
 	static void Initialise();
 
 	static void AsciiToGxtChar(const char* ascii, uint16_t* gxt);
+	static void StringToAscii(const char* str, uint16_t* ascii);
+	static void AsciiToGxtCharU8(uint16_t* ascii, uint16_t* gxt);
 	static void SetScale(float x, float y);
 	static void SetColor(uint32_t* dwColor);
 	static void SetJustify(uint8_t just);

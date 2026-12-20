@@ -1,5 +1,5 @@
 //
-// Created by GLORY TEAM.
+// Created by x1y2z on 07.03.2023.
 //
 
 #include "ModelInfo.h"
@@ -8,9 +8,11 @@
 
 CVehicleModelInfo* CModelInfo::AddVehicleModel(int index)
 {
+    if (index < 0 || index >= NUM_MODEL_INFOS || ms_vehicleModelInfoStore.m_nCount >= NUM_VEHICLE_MODEL_INFOS)
+        return nullptr;
     auto& pInfo = CModelInfo::ms_vehicleModelInfoStore.AddItem();
 
-    ((void(*)(CVehicleModelInfo*))(g_libGTASA + (VER_x32 ? 0x386E98 + 1 : 0x45DF50)))(&pInfo); // CBaseModelInfo::CBaseModelInfo();
+    ((void(*)(CVehicleModelInfo*))(g_libGTASA + (VER_x32 ? 0x386E98 + 1 : 0x45DF50)))(&pInfo); // CVehicleModelInfo constructor
 
     pInfo.vtable = g_libGTASA + (VER_x32 ? 0x006676A8 : 0x82F3B0);
 
@@ -64,9 +66,8 @@ void CModelInfo::Initialise() {
 
 void CModelInfo::injectHooks()
 {
-    CHook::Write(g_libGTASA + (VER_x32 ? 0x676A34 : 0x84B4C8), &CModelInfo::ms_atomicModelInfoStore);
-    CHook::Write(g_libGTASA + (VER_x32 ? 0x6773CC : 0x84C7E0), &CModelInfo::ms_pedModelInfoStore);
-    CHook::Write(g_libGTASA + (VER_x32 ? 0x678C8C : 0x84F948), &CModelInfo::ms_vehicleModelInfoStore);
+    // The three native stores are local symbols. Their CStore GOT entries are
+    // destructors. Only redirect Add*Model and the shared model pointer table.
     CHook::Write(g_libGTASA + (VER_x32 ? 0x6796CC : 0x850DB8), &CModelInfo::ms_modelInfoPtrs);
 
     CHook::Redirect("_ZN10CModelInfo11AddPedModelEi", &CModelInfo::AddPedModel);

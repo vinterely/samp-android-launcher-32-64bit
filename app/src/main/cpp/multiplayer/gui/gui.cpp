@@ -1,3 +1,5 @@
+#include "GloryHud.h"
+#include "../game/ClassicHud.h"
 #include "../main.h"
 
 
@@ -538,6 +540,7 @@ void UI::render()
 
 
 
+#ifndef NDEBUG
     if(m_bShowFPSInfo) {
 
 
@@ -582,6 +585,7 @@ void UI::render()
 
 
 
+#endif
     ProcessPushedTextdraws();
 
 
@@ -615,13 +619,19 @@ void UI::render()
 
 
     if (m_playerTabList && m_playerTabList->visible())
-
-
-
         m_playerTabList->Tick();
 
-
-
+    if (m_chat) {
+        if (m_chat->position().x != UISettings::chatPos().x || 
+            m_chat->position().y != UISettings::chatPos().y ||
+            m_chat->size().x != UISettings::chatSize().x ||
+            m_chat->size().y != UISettings::chatSize().y) {
+            m_chat->setPosition(UISettings::chatPos());
+            m_chat->setFixedSize(UISettings::chatSize());
+            m_chat->setItemSize(UISettings::chatItemSize());
+            m_chat->performLayout();
+        }
+    }
 }
 
 
@@ -690,6 +700,72 @@ void UI::shutdown()
 
 
 
+#ifdef NDEBUG
+#include <time.h>
+#include <unistd.h>
+#include <dlfcn.h>
+#include <cstdio>
+
+namespace {
+double HudClock(clockid_t clock) {
+    timespec ts{};
+    if (clock_gettime(clock,&ts)!=0) return 0;
+    return double(ts.tv_sec)+double(ts.tv_nsec)*1e-9;
+}
+
+// Process RSS and CPU are sampled once per second, independently of GTA's timer.
+// This is read-only: showing performance must not trigger streaming eviction.
+void DrawReleaseStats() {
+    if (!pNetGame || pNetGame->GetGameState()!=GAMESTATE_CONNECTED) return;
+    static double last=HudClock(CLOCK_MONOTONIC);
+    static double cpuLast=HudClock(CLOCK_PROCESS_CPUTIME_ID);
+    static unsigned frames=0;
+    static char text[160]{};
+    const double now=HudClock(CLOCK_MONOTONIC);
+    ++frames;
+    if (now-last>=1.0) {
+        const double cpuNow=HudClock(CLOCK_PROCESS_CPUTIME_ID);
+        const double elapsed=now-last;
+        const long cores=std::max(1L,sysconf(_SC_NPROCESSORS_ONLN));
+        const double cpu=std::clamp(100.*(cpuNow-cpuLast)/(cores*elapsed),0.,100.);
+        const double fps=frames/elapsed;
+        last=now; cpuLast=cpuNow; frames=0;
+        char rss[24]="--";
+        if (FILE* f=fopen("/proc/self/statm","r")) {
+            unsigned long pages=0;
+            if (fscanf(f,"%*lu %lu",&pages)==1)
+                snprintf(rss,sizeof(rss),"%.0f",double(pages)*getpagesize()/1048576.);
+            fclose(f);
+        }
+        // Report millions of texels. Pixel format and GPU allocation size are unknown.
+        static const auto texels=[]() -> const uint32_t* {
+            auto lib=dlopen("libGTASA.so", RTLD_NOW | RTLD_NOLOAD);
+            if (!lib) return nullptr;
+            auto p=static_cast<const uint32_t*>(dlsym(lib,"_ZN22TextureDatabaseRuntime12storedTexelsE"));
+            dlclose(lib);
+            return p;
+        }();
+        char tex[32]="--";
+        if (texels) snprintf(tex,sizeof(tex),"%.1f Mtex",double(*texels)/1000000.);
+        snprintf(text,sizeof(text),"%s FPS: %.0f   CPU: %.0f%%\nMEM: %s MB  (stream %.0f/%.0f MB)  (Tex %s)",
+                 VER_x32 ? "x32" : "x64",fps,cpu,rss,double(CStreaming::ms_memoryUsed)/1048576.,
+                 double(CStreaming::ms_memoryAvailable)/1048576.,tex);
+    }
+    if (!*text) return;
+    const auto display=ImGui::GetIO().DisplaySize;
+    const float h=std::clamp(display.y*.017f,12.f,23.f);
+    auto font=ImGui::GetFont();
+    auto draw=ImGui::GetForegroundDrawList();
+    const float pad=std::max(5.f,h*.45f);
+    const float y=display.y-pad-h*3.5f;
+    const float w=font->CalcTextSizeA(h,10000.f,0.f,text).x;
+    draw->AddRectFilled({pad-4,y-3},{pad+w+5,y+h*2+3},IM_COL32(0,0,0,116),3.f);
+    draw->AddText(font,h,{pad+1,y+1},IM_COL32(0,0,0,245),text);
+    draw->AddText(font,h,{pad,y},IM_COL32(255,255,255,255),text);
+}
+}
+#endif
+
 void UI::drawList()
 
 
@@ -723,6 +799,9 @@ void UI::drawList()
 
 
     if (pGPS) pGPS->DoPathDraw();
+#ifdef NDEBUG
+    DrawReleaseStats();
+#endif
 
 
 
@@ -879,29 +958,10 @@ static ImVec4 s_keysWindowRect = ImVec4(0.0f, 0.0f, 0.0f, 0.0f);
 
 
 bool UI::isKeysWindowHovered(const ImVec2& pos)
-
-
-
 {
-
-
-
     if (!visible()) return false;
-
-
-
-    if (!IsClassicHudMode()) return false;
-
-
-
     return (pos.x >= s_keysWindowRect.x && pos.x <= s_keysWindowRect.z &&
-
-
-
             pos.y >= s_keysWindowRect.y && pos.y <= s_keysWindowRect.w);
-
-
-
 }
 
 
@@ -1182,7 +1242,7 @@ void UI::renderDebug()
 
 
 
-    if (!m_bShowFPSInfo || !pSettings->Get().iFPSCounter || m_chat->active() || m_keyboard->visible())
+    if (!m_bShowFPSInfo || !pSettings->Get().iFPSCounter || m_chat->active() || m_keyboard->visible() || IsClassicHudMode())
 
 
 
@@ -1676,204 +1736,14 @@ void UI::renderKeys()
     if (m_dialog && m_dialog->visible()) return;
     if (pGame && !pGame->IsToggledHUDElement(HUD_ELEMENT_BUTTONS)) return;
 
-    ImGuiIO& io = ImGui::GetIO();
-    float baseH = IsClassicHudMode() ? 44.0f : 50.0f;
-    float btnH = ScaleY(baseH);
-    if (btnH < 38.0f) btnH = 38.0f;
-    float btnW = btnH * 1.35f;
-    ImVec2 vecButSize = ImVec2(btnW, btnH);
-
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(2.0f, 2.0f));
-    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(ScaleX(5.0f), 0.0f));
-    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, ScaleY(5.0f));
-    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(0.0f, 0.0f));
-
-    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.96f, 0.70f, 0.16f, 1.0f));
-    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.24f, 0.26f, 0.28f, 0.80f));
-    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.35f, 0.38f, 0.42f, 0.90f));
-    ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.18f, 0.20f, 0.22f, 1.0f));
-    ImGui::PushStyleColor(ImGuiCol_WindowBg, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
-    ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
-
-    float keysPosY = std::max(io.DisplaySize.y * 0.33f, UISettings::chatPos().y + UISettings::chatSize().y + ScaleY(10.0f));
-    float keysPosX = UISettings::chatPos().x;
-    ImGui::SetNextWindowPos(ImVec2(keysPosX, keysPosY), ImGuiCond_Always);
-    ImGui::Begin("###keys", nullptr,
-        ImGuiWindowFlags_NoTitleBar |
-        ImGuiWindowFlags_NoResize |
-        ImGuiWindowFlags_NoScrollbar |
-        ImGuiWindowFlags_NoSavedSettings |
-        ImGuiWindowFlags_AlwaysAutoResize);
-    ImGui::SetWindowFontScale(0.80f);
-
-    // 1. Toggle button << / >>
-    static uint32_t s_lastToggleTick = 0;
-    if (ImGui::Button(m_bKeysStatus ? "<<" : ">>", vecButSize))
-    {
-        uint32_t now = GetTickCount();
-        if (now - s_lastToggleTick >= 300)
-        {
-            s_lastToggleTick = now;
-            m_bKeysStatus = !m_bKeysStatus;
-        }
+    if (IsClassicHudMode()) {
+#ifndef NDEBUG
+        ClassicHud::RenderFps();
+#endif
+        ClassicHud::RenderButtons();
+        s_keysWindowRect = ClassicHud::m_keysWindowRect;
+    } else {
+        GloryHud::RenderButtons();
+        s_keysWindowRect = GloryHud::m_keysWindowRect;
     }
-
-    // 2. Alt button
-    ImGui::SameLine();
-    static uint32_t s_lastAltTick = 0;
-    if (ImGui::Button("Alt", vecButSize))
-    {
-        uint32_t now = GetTickCount();
-        if (now - s_lastAltTick >= 400)
-        {
-            s_lastAltTick = now;
-            CPlayerPool* pPlayerPool = pNetGame->GetPlayerPool();
-            if (pPlayerPool && pPlayerPool->GetLocalPlayer())
-            {
-                CPlayerPed* pPed = pPlayerPool->GetLocalPlayer()->GetPlayerPed();
-                if (pPed && !pPed->IsInVehicle() && !pPed->IsAPassenger())
-                {
-                    LocalPlayerKeys.bKeys[ePadKeys::KEY_WALK] = true;
-                }
-                else
-                {
-                    LocalPlayerKeys.bKeys[ePadKeys::KEY_FIRE] = true;
-                }
-            }
-        }
-    }
-
-    // Jetpack button (if in jetpack mode)
-    CPlayerPool* pJetpackCheckPool = pNetGame->GetPlayerPool();
-    if (pJetpackCheckPool && pJetpackCheckPool->GetLocalPlayer() && pJetpackCheckPool->GetLocalPlayer()->GetPlayerPed() &&
-        pJetpackCheckPool->GetLocalPlayer()->GetPlayerPed()->IsInJetpackMode())
-    {
-        ImGui::SameLine();
-        ImGui::Button("^", vecButSize);
-        LocalPlayerKeys.bKeys[ePadKeys::KEY_ACTION] = ImGui::IsItemActive();
-    }
-
-    // 3. Situational G button
-    CVehiclePool* pVehiclePool = pNetGame->GetVehiclePool();
-    if (pVehiclePool)
-    {
-        CPlayerPool* pPlayerPool = pNetGame->GetPlayerPool();
-        if (pPlayerPool && pPlayerPool->GetLocalPlayer())
-        {
-            CPlayerPed* pPed = pPlayerPool->GetLocalPlayer()->GetPlayerPed();
-            if (pPed && !pPed->IsInVehicle() && !pPed->IsAPassenger())
-            {
-                VEHICLEID sNearestID = pVehiclePool->FindNearestToLocalPlayerPed();
-                if (sNearestID < MAX_VEHICLES && pVehiclePool->GetSlotState(sNearestID))
-                {
-                    CVehicle* pVehicle = pVehiclePool->GetAt(sNearestID);
-                    if (pVehicle && pVehicle->m_pVehicle)
-                    {
-                        if (pVehicle->m_pVehicle->GetDistanceFromLocalPlayerPed() < 5.0f)
-                        {
-                            ImGui::SameLine();
-                            static uint32_t s_lastGTick = 0;
-                            if (ImGui::Button("G", vecButSize))
-                            {
-                                uint32_t now = GetTickCount();
-                                if (now - s_lastGTick >= 1000)
-                                {
-                                    s_lastGTick = now;
-                                    pPed->EnterVehicle(pVehicle->m_dwGTAId, true);
-                                    pPlayerPool->GetLocalPlayer()->SendEnterVehicleNotification(sNearestID, true);
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    // 4. Situational Ctrl button (L.CTRL motor toggle, debounced 700ms, single key trigger)
-    CPlayerPool* pPlayerPool = pNetGame->GetPlayerPool();
-    if (pPlayerPool && pPlayerPool->GetLocalPlayer())
-    {
-        CPlayerPed* pPed = pPlayerPool->GetLocalPlayer()->GetPlayerPed();
-        if (pPed && pPed->IsInVehicle() && !pPed->IsAPassenger())
-        {
-            ImGui::SameLine();
-            static uint32_t s_lastCtrlTick = 0;
-            if (ImGui::Button("Ctrl", vecButSize))
-            {
-                uint32_t now = GetTickCount();
-                if (now - s_lastCtrlTick >= 700)
-                {
-                    s_lastCtrlTick = now;
-                    LocalPlayerKeys.bKeys[ePadKeys::KEY_ACTION] = true;
-                }
-            }
-        }
-    }
-
-    // 5. Expandable buttons Tab, Y, N, H (pure SA-MP keys, debounced 400ms)
-    if (m_bKeysStatus)
-    {
-        static uint32_t s_lastTabTick = 0;
-        static uint32_t s_lastYTick = 0;
-        static uint32_t s_lastNTick = 0;
-        static uint32_t s_lastHTick = 0;
-        uint32_t now = GetTickCount();
-
-        ImGui::SameLine();
-        if (ImGui::Button("Tab", vecButSize))
-        {
-            if (now - s_lastTabTick >= 350)
-            {
-                s_lastTabTick = now;
-                PlayerTabList* tab = playertablist();
-                if (tab) {
-                    if (tab->visible()) tab->hide();
-                    else tab->show();
-                }
-            }
-        }
-
-        ImGui::SameLine();
-        if (ImGui::Button("Y", vecButSize))
-        {
-            if (now - s_lastYTick >= 400)
-            {
-                s_lastYTick = now;
-                LocalPlayerKeys.bKeys[ePadKeys::KEY_YES] = true;
-            }
-        }
-
-        ImGui::SameLine();
-        if (ImGui::Button("N", vecButSize))
-        {
-            if (now - s_lastNTick >= 400)
-            {
-                s_lastNTick = now;
-                LocalPlayerKeys.bKeys[ePadKeys::KEY_NO] = true;
-            }
-        }
-
-        ImGui::SameLine();
-        if (ImGui::Button("H", vecButSize))
-        {
-            if (now - s_lastHTick >= 400)
-            {
-                s_lastHTick = now;
-                LocalPlayerKeys.bKeys[ePadKeys::KEY_CTRL_BACK] = true;
-            }
-        }
-    }
-
-    ImVec2 winPos = ImGui::GetWindowPos();
-    ImVec2 winSize = ImGui::GetWindowSize();
-    s_keysWindowRect = ImVec4(winPos.x, winPos.y, winPos.x + winSize.x, winPos.y + winSize.y);
-
-    ImGui::SetWindowFontScale(1.0f);
-    ImGui::End();
-    ImGui::PopStyleColor(6);
-    ImGui::PopStyleVar(4);
 }
-
-
-

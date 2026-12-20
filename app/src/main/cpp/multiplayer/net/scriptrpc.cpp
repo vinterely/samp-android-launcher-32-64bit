@@ -1,4 +1,4 @@
-#include "../main.h"
+﻿#include "../main.h"
 #include "../game/game.h"
 #include "../game/Collision/ColStore.h"
 #include "../vendor/armhook/patch.h"
@@ -8,6 +8,68 @@
 extern CGame *pGame;
 extern CNetGame *pNetGame;
 extern CAudioStream* pAudioStream;
+
+static uint16_t g_gtFallbackTdId = 0xFFFF;
+static uint32_t g_gtFallbackUntil = 0;
+
+void ScrGameTextShow(const char* text, int iTime)
+{
+    CTextDrawPool* pool = (pNetGame) ? pNetGame->GetTextDrawPool() : nullptr;
+    if (!pool) return;
+
+    if (g_gtFallbackTdId == 0xFFFF)
+        g_gtFallbackTdId = 2047; // safe slot
+
+    // Single line: strip ~n~ / ~N~ tokens, real \n / \r bytes, and literal
+    // backslash-n sequences; keep color tags.
+    char clean[256];
+    int ci = 0;
+    for (int i = 0; text[i] && ci < 255; i++)
+    {
+        char ch = text[i];
+        if (ch == '~' && ((text[i+1] == 'n') || (text[i+1] == 'N')) && text[i+2] == '~')
+        {
+            i += 2;
+            continue;
+        }
+        if (ch == '\n' || ch == '\r')
+            continue;
+        if (ch == '\\' && (text[i+1] == 'n' || text[i+1] == 'r' || text[i+1] == 'N' || text[i+1] == 'R'))
+        {
+            i += 1;
+            continue;
+        }
+        clean[ci++] = ch;
+    }
+    clean[ci] = '\0';
+
+    TEXT_DRAW_TRANSMIT td;
+    memset(&td, 0, sizeof(td));
+    td.byteCenter = 1;
+    td.byteProportional = 1;
+    td.fLetterWidth = 0.30f;
+    td.fLetterHeight = 1.2f;
+    td.fLineWidth = 2000.0f; // far beyond screen width => never triggers line wrap
+    td.dwLetterColor = 0xFFFFFFFF;
+    td.fX = 320.0f;
+    td.fY = 200.0f;
+    td.byteStyle = 2; // normal font
+
+    pool->Delete(g_gtFallbackTdId);
+    pool->New(g_gtFallbackTdId, &td, clean);
+    g_gtFallbackUntil = GetTickCount() + iTime;
+}
+
+void ScrGameTextTick()
+{
+    if (g_gtFallbackTdId == 0xFFFF) return;
+    if ((uint32_t)GetTickCount() >= g_gtFallbackUntil)
+    {
+        if (pNetGame && pNetGame->GetTextDrawPool())
+            pNetGame->GetTextDrawPool()->Delete(g_gtFallbackTdId);
+        g_gtFallbackTdId = 0xFFFF;
+    }
+}
 
 // 0.3.7
 void ScrSetGravity(RPCParameters *rpcParams)
@@ -697,6 +759,8 @@ void ScrShowTextDraw(RPCParameters* rpcParams)
 	bsData.Read(wTextDrawID);
 	bsData.Read((char*)& textDrawTransmit, sizeof(TEXT_DRAW_TRANSMIT));
 	bsData.Read(wTextLength);
+
+	if (wTextLength > 1024) return; // szText below is 1025 bytes
 
 	char szText[1024 + 1];
 
@@ -1445,7 +1509,7 @@ void ScrShowGameText(RPCParameters* rpcParams)
 
 	bsData.Read(szMsg, iLen);
 	szMsg[iLen] = '\0';
-	pGame->DisplayGameText(szMsg, iTime, iSize);
+	ScrGameTextShow(szMsg, iTime);
 }
 // 0.3.7
 void ScrSetVehiclePos(RPCParameters* rpcParams)

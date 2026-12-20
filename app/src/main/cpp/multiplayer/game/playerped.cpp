@@ -68,7 +68,8 @@ CPlayerPed::CPlayerPed(int iNum, int iSkin, float fX, float fY, float fZ, float 
     //4543D4 ; CPlayerPed::DeactivatePlayerPed
     ((void (*)(int))(g_libGTASA + (VER_x32 ? 0x4C3AD4+1: 0x5C1140)))(iPlayerNum); // CPlayerPed::DeactivatePlayerPed
     //3AC5DC ; FindPlayerPed(int)
-    m_pPed = FindPlayerPed(iNum); // CPlayerPed::FindPlayerPed
+    m_pPed = FindPlayerPed(iNum);
+    if (!m_pPed) return; // CPlayerPed::FindPlayerPed
 
     CVector posn = {fX, fY, fZ};
     ((void (*)(const CVector&, CEntityGTA*))(g_libGTASA + (VER_x32 ? 0x34DA34+1: 0x419BE0)))(posn, m_pPed); // CTheScripts::ClearSpaceForMissionEntity
@@ -138,6 +139,7 @@ CPlayerPed::CPlayerPed(int iNum, int iSkin, float fX, float fY, float fZ, float 
 
 CPlayerPed::~CPlayerPed()
 {
+    if (!m_pPed) return;
     auto modelId = m_pPed->m_nModelIndex;
 	FLog("Destroying PlayerPed(%d)", m_bytePlayerNumber);
 
@@ -1656,22 +1658,16 @@ CEntityGTA* CPlayerPed::GetEntityUnderPlayer()
 	if(!m_pPed || !GamePool_Ped_GetAt(m_dwGTAId))
 		return nullptr;
 
-    CEntityGTA* entity;
-	CVector vecStart;
-	CVector vecEnd;
-	CColPoint vecPos;
-	char buf[100];
-
-	vecStart.x = m_pPed->m_matrix->m_pos.x;
-	vecStart.y = m_pPed->m_matrix->m_pos.y;
-	vecStart.z = m_pPed->m_matrix->m_pos.z - 0.25f;
-
-	vecEnd.x = m_pPed->m_matrix->m_pos.x;
-	vecEnd.y = m_pPed->m_matrix->m_pos.y;
-	vecEnd.z = vecStart.z - 1.75f;
-
-    CWorld__ProcessLineOfSight(&vecStart, &vecEnd, &vecPos, &entity, 0, 1, 0, 1, 0, 0, 0, 0);
-	return (CEntityGTA*)entity;
+    if (!CWorld__ProcessLineOfSight) return nullptr;
+    CEntityGTA* entity = nullptr;
+    CVector start = m_pPed->GetPosition();
+    start.z -= 0.25f;
+    CVector end = start;
+    end.z -= 1.75f;
+    CColPoint hit{};
+    if (!CWorld__ProcessLineOfSight(&start, &end, &hit, &entity, 0, 1, 0, 1, 0, 0, 0, 0))
+        return nullptr;
+    return entity;
 }
 
 bool CPlayerPed::IsCrouching()

@@ -48,7 +48,8 @@ CLocalPlayer::CLocalPlayer()
     m_bInRCMode = false;
 
     m_surfData.bIsActive = false;
-    m_surfData.pSurfInst = 0;
+    m_surfData.gtaHandle = 0;
+    m_surfData.dwSurfVehID = INVALID_VEHICLE_ID;
     m_surfData.bIsVehicle = false;
     m_surfData.vecOffsetPos = CVector {0.0f, 0.0f, 0.0f};
 
@@ -704,7 +705,7 @@ void CLocalPlayer::SendOnFootFullSyncData()
     uint8_t exKeys = m_pPlayerPed->GetAdditionalKeys();
     uint16_t wKeys = m_pPlayerPed->GetKeys(&lrAnalog, &udAnalog);
 
-    ONFOOT_SYNC_DATA ofSync;
+    ONFOOT_SYNC_DATA ofSync{};
 
     matPlayer = m_pPlayerPed->m_pPed->GetMatrix().ToRwMatrix();
     vecMoveSpeed = m_pPlayerPed->m_pPed->GetMoveSpeed();
@@ -743,7 +744,7 @@ void CLocalPlayer::SendOnFootFullSyncData()
     ofSync.wSurfID = 0;
     if(m_surfData.bIsActive){
         if(m_surfData.bIsVehicle && m_surfData.dwSurfVehID != INVALID_VEHICLE_ID){
-            CVehicle* pVeh = (CVehicle*)m_surfData.pSurfInst;
+
             ofSync.vecSurfOffsets.x = m_surfData.vecOffsetPos.x;
             ofSync.vecSurfOffsets.y = m_surfData.vecOffsetPos.y;
             ofSync.vecSurfOffsets.z = m_surfData.vecOffsetPos.z;
@@ -754,9 +755,11 @@ void CLocalPlayer::SendOnFootFullSyncData()
     ofSync.dwAnimation = 0;
     //_this->field_104 = 1;
 
-    if (/*(GetTickCount() - m_dwLastUpdateOnFootData) > 500 || */memcmp(&m_ofSync, &ofSync, sizeof(ONFOOT_SYNC_DATA)))
+    // Stationary players still need periodic player updates for server streaming.
+    const uint32_t now = GetTickCount();
+    if (now - m_dwLastUpdateOnFootData >= 500 || memcmp(&m_ofSync, &ofSync, sizeof(ONFOOT_SYNC_DATA)))
     {
-        m_dwLastUpdateOnFootData = GetTickCount();
+        m_dwLastUpdateOnFootData = now;
 
         bsPlayerSync.Write((uint8_t)ID_PLAYER_SYNC);
         bsPlayerSync.Write((char*)&ofSync, sizeof(ONFOOT_SYNC_DATA));
@@ -870,6 +873,7 @@ void CLocalPlayer::SendInCarFullSyncData()
         bsVehicleSync.Write((char *) &icSync, sizeof(INCAR_SYNC_DATA));
         pNetGame->GetRakClient()->Send(&bsVehicleSync, HIGH_PRIORITY, UNRELIABLE_SEQUENCED, 0);
 
+        m_dwLastUpdateInCarData = GetTickCount();
         memcpy(&m_icSync, &icSync, sizeof(INCAR_SYNC_DATA));
     }
 
@@ -1056,142 +1060,97 @@ void CLocalPlayer::UpdateCameraTarget()
 }
 
 void CLocalPlayer::ProcessSurfing() {
-    if(m_pPlayerPed && !m_pPlayerPed->IsDead() && !LocalPlayerKeys.bKeys[ePadKeys::KEY_JUMP]) {
-        CVehicleGTA* contactVeh = (CVehicleGTA*)m_pPlayerPed->GetEntityUnderPlayer();
-        if(contactVeh){
-            VEHICLEID vehicleId = pNetGame->GetVehiclePool()->FindIDFromGtaPtr(contactVeh);
-            if(vehicleId && vehicleId != INVALID_VEHICLE_ID){
-                CVehicle* pVeh = pNetGame->GetVehiclePool()->GetAt(vehicleId);
-                if(pVeh && (pVeh->HasADriver() || pVeh->m_pVehicle->GetModelId() == 569 || pVeh->m_pVehicle->GetModelId() == 570)
-                   && pVeh->m_pVehicle->GetDistanceFromLocalPlayerPed() < 30.0){
-                    /*bool onFootObject = ScriptCommand(&is_char_touching_vehicle, m_pPlayerPed->m_dwGTAId, pVeh->m_dwGTAId);
-                    if(onFootObject){*/
-                    if(m_surfData.bIsActive){
-                        return;
-                    }
-                    memset(&m_surfData, 0, sizeof(m_surfData));
-                    m_surfData.vecOffsetPos = CVector{0.0f, 0.0f, 0.0f};
-                    m_surfData.dwSurfVehID = vehicleId;
-                    m_surfData.pSurfInst = (uintptr_t)pVeh;
-                    m_surfData.bIsVehicle = true;
-
-                    static RwMatrix matVeh;
-                    matVeh = pVeh->m_pVehicle->GetMatrix().ToRwMatrix();
-                    static RwMatrix matPed;
-                    matPed = m_pPlayerPed->m_pPed->GetMatrix().ToRwMatrix();
-                    static RwMatrix matOut;
-                    mat_invert(&matOut, &matVeh);
-                    ProjectMatrix(&m_surfData.vecOffsetPos, (CMatrix*)(&matOut), (CVector*)&matPed.pos);
-
-                    m_surfData.bIsActive = true;
-                    return;
-                    //}
-                }
-            }else{
-                CPhysical* contactEntity = (CPhysical*)m_pPlayerPed->GetEntityUnderPlayer();
-                if(contactEntity){
-                    uint32_t objectId = pNetGame->GetObjectPool()->FindIDFromGtaPtr(
-                            (contactEntity));
-                    if(objectId && objectId != INVALID_OBJECT_ID){
-                        CObject* pObject = pNetGame->GetObjectPool()->GetAt(objectId);
-                        if(pObject){
-                            //bool onFootObject = ScriptCommand(&is_char_touching_object, m_pPlayerPed->m_dwGTAId, pObject->m_dwGTAId);
-                            //if(onFootObject) {
-                            if(m_surfData.bIsActive){
-                                return;
-                            }
-                            memset(&m_surfData, 0, sizeof(m_surfData));
-                            m_surfData.bIsVehicle = false;
-                            m_surfData.pSurfInst = (uintptr_t) pObject;
-                            m_surfData.bIsActive = true;
-                            return;
-                            //}
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    m_surfData.bIsActive = false;
+    // Reacquire contact by pool ID. Network objects may have been destroyed
+    // or replaced between two on-foot sync packets.
+    const auto previous = m_surfData;
+    m_surfData = {};
     m_surfData.dwSurfVehID = INVALID_VEHICLE_ID;
-    m_surfData.pSurfInst = 0;
-    m_surfData.vecOffsetPos = CVector{0.0f, 0.0f, 0.0f};
+    if (!pNetGame || !m_pPlayerPed || !m_pPlayerPed->m_pPed ||
+        m_pPlayerPed->IsInVehicle() || m_pPlayerPed->IsDead() ||
+        LocalPlayerKeys.bKeys[ePadKeys::KEY_JUMP]) return;
 
-}
-void CLocalPlayer::UpdateSurfing() {
-    static RwMatrix surfInstMatrix;
-    static RwMatrix surfPedMatrix;
-    static CVector surfInstMoveSpeed;
-    static CVector surfInstTurnSpeed;
-    if(m_pPlayerPed) {
-        if (LocalPlayerKeys.bKeys[ePadKeys::KEY_JUMP]) {
-            return;
-        }
-        if (m_surfData.bIsActive) {
-            if (m_surfData.bIsVehicle && m_surfData.pSurfInst) {
-                CVehicle *pVeh = (CVehicle *) m_surfData.pSurfInst;
-                surfInstMatrix = pVeh->m_pVehicle->GetMatrix().ToRwMatrix();
-                surfPedMatrix = m_pPlayerPed->m_pPed->GetMatrix().ToRwMatrix();
-                surfInstMoveSpeed = pVeh->m_pVehicle->GetMoveSpeed();
-                surfInstTurnSpeed = pVeh->m_pVehicle->GetTurnSpeed();
+    auto contact = m_pPlayerPed->GetEntityUnderPlayer();
+    if (!contact) return;
 
-                uint16_t lrAnalog;
-                uint16_t udAnalog;
-                m_pPlayerPed->GetKeys(&lrAnalog, &udAnalog);
-
-                if (lrAnalog || udAnalog) {
-                    static RwMatrix matOut;
-                    mat_invert(&matOut, &surfInstMatrix);
-                    ProjectMatrix(&m_surfData.vecOffsetPos, (CMatrix*)&matOut,  (CVector*)&surfPedMatrix.pos);
-                } else {
-                    ProjectMatrix( (CVector*)&surfPedMatrix.pos, (CMatrix*)&surfInstMatrix,  (CVector*)&m_surfData.vecOffsetPos);
-
-                    m_pPlayerPed->m_pPed->SetMatrix((CMatrix&)surfPedMatrix);
-                    CVector vecMoveSpeed;
-                    vecMoveSpeed = m_pPlayerPed->m_pPed->GetMoveSpeed();
-                    m_pPlayerPed->m_pPed->SetVelocity(
-                            CVector{surfInstMoveSpeed.x, surfInstMoveSpeed.y, vecMoveSpeed.z});
-
-                    CVector vecTurnSpeed = m_pPlayerPed->m_pPed->GetTurnSpeed();
-                    m_pPlayerPed->m_pPed->SetTurnSpeed(
-                            CVector{vecTurnSpeed.x, vecTurnSpeed.y, surfInstTurnSpeed.z});
-                }
-            } else {
-                CObject *pObject = (CObject *) m_surfData.pSurfInst;
-                if (pObject && pObject->m_byteMoving & 1) {
-                    surfInstMatrix = pObject->m_pEntity->GetMatrix().ToRwMatrix();
-                    surfPedMatrix = m_pPlayerPed->m_pPed->GetMatrix().ToRwMatrix();
-                    surfInstMoveSpeed = pObject->m_pEntity->GetMoveSpeed();
-                    surfInstTurnSpeed = pObject->m_pEntity->GetTurnSpeed();
-
-                    uint16_t lrAnalog;
-                    uint16_t udAnalog;
-                    m_pPlayerPed->GetKeys(&lrAnalog, &udAnalog);
-
-                    if (lrAnalog || udAnalog) {
-                        static RwMatrix matOut;
-                        mat_invert(&matOut, &surfInstMatrix);
-                        ProjectMatrix(&m_surfData.vecOffsetPos, (CMatrix*)&matOut,  (CVector*)&surfPedMatrix.pos);
-                    } else {
-                        ProjectMatrix( (CVector*)&surfPedMatrix.pos, (CMatrix*)&surfInstMatrix,
-                                       &m_surfData.vecOffsetPos);
-
-                        m_pPlayerPed->m_pPed->SetMatrix((CMatrix&)surfPedMatrix);
-                        CVector vecMoveSpeed = m_pPlayerPed->m_pPed->GetMoveSpeed();
-                        m_pPlayerPed->m_pPed->SetVelocity(
-                                CVector{surfInstMoveSpeed.x, surfInstMoveSpeed.y, vecMoveSpeed.z});
-
-                        CVector vecTurnSpeed = m_pPlayerPed->m_pPed->GetTurnSpeed();
-                        m_pPlayerPed->m_pPed->SetTurnSpeed(
-                                CVector{vecTurnSpeed.x, vecTurnSpeed.y, surfInstTurnSpeed.z});
-                    }
-                }
-
-            }
-        }
-
+    auto vehicles = pNetGame->GetVehiclePool();
+    auto objects = pNetGame->GetObjectPool();
+    if (!vehicles || !objects) return;
+    auto vehicleId = vehicles->FindIDFromGtaPtr(reinterpret_cast<CVehicleGTA*>(contact));
+    auto vehicle = vehicles->GetAt(vehicleId);
+    if (vehicle && vehicle->m_pVehicle && vehicle->m_pVehicle == contact) {
+        auto gta = vehicle->m_pVehicle;
+        if (GamePool_Vehicle_GetAt(vehicle->m_dwGTAId) != gta ||
+            (!vehicle->HasADriver() && gta->GetModelId()!=569 && gta->GetModelId()!=570) ||
+            gta->GetDistanceFromLocalPlayerPed() >= 30.f) return;
+        m_surfData.dwSurfVehID = vehicleId;
+        m_surfData.gtaHandle = vehicle->m_dwGTAId;
+        m_surfData.bIsVehicle = true;
+    } else {
+        auto objectId = objects->FindIDFromGtaPtr(reinterpret_cast<CPhysical*>(contact));
+        auto object = objects->GetAt(objectId);
+        if (!object || !(object->m_byteMoving & 1) || !object->m_pEntity ||
+            object->m_pEntity != contact || GamePool_Object_GetAt(object->m_dwGTAId) != contact) return;
+        m_surfData.dwSurfVehID = objectId;
+        m_surfData.gtaHandle = object->m_dwGTAId;
     }
+
+    m_surfData.bIsActive = true;
+    if (previous.bIsActive && previous.bIsVehicle == m_surfData.bIsVehicle &&
+        previous.dwSurfVehID == m_surfData.dwSurfVehID && previous.gtaHandle == m_surfData.gtaHandle) {
+        m_surfData.vecOffsetPos = previous.vecOffsetPos;
+    } else {
+        const auto& base = contact->GetMatrix();
+        auto delta = m_pPlayerPed->m_pPed->GetPosition() - base.GetPosition();
+        m_surfData.vecOffsetPos = CVector{delta.Dot(base.GetRight()), delta.Dot(base.GetForward()), delta.Dot(base.GetUp())};
+    }
+}
+
+void CLocalPlayer::UpdateSurfing() {
+    if (!m_surfData.bIsActive) return;
+    if (!pNetGame || !m_pPlayerPed || !m_pPlayerPed->m_pPed || m_pPlayerPed->IsInVehicle() ||
+        m_pPlayerPed->IsDead() || LocalPlayerKeys.bKeys[ePadKeys::KEY_JUMP]) {
+        DisableSurf();
+        return;
+    }
+
+    CPhysical* surface = nullptr;
+    if (m_surfData.bIsVehicle) {
+        auto pool = pNetGame->GetVehiclePool();
+        auto vehicle = pool ? pool->GetAt(m_surfData.dwSurfVehID) : nullptr;
+        if (vehicle && vehicle->m_dwGTAId == m_surfData.gtaHandle &&
+            GamePool_Vehicle_GetAt(vehicle->m_dwGTAId) == vehicle->m_pVehicle)
+            surface = vehicle->m_pVehicle;
+    } else {
+        auto pool = pNetGame->GetObjectPool();
+        auto object = pool ? pool->GetAt(m_surfData.dwSurfVehID) : nullptr;
+        if (object && object->m_dwGTAId == m_surfData.gtaHandle && (object->m_byteMoving & 1) &&
+            GamePool_Object_GetAt(object->m_dwGTAId) == object->m_pEntity)
+            surface = object->m_pEntity;
+    }
+    auto ped = m_pPlayerPed->m_pPed;
+    if (!surface || (ped->GetPosition()-surface->GetPosition()).SquaredMagnitude() > 900.f) {
+        DisableSurf();
+        return;
+    }
+
+    uint16_t lr = 0, ud = 0;
+    m_pPlayerPed->GetKeys(&lr, &ud);
+    auto& base = surface->GetMatrix();
+    if (lr || ud) {
+        const auto delta = ped->GetPosition() - base.GetPosition();
+        m_surfData.vecOffsetPos = CVector{delta.Dot(base.GetRight()), delta.Dot(base.GetForward()), delta.Dot(base.GetUp())};
+        return;
+    }
+
+    CVector pos{};
+    ProjectMatrix(&pos, &base, &m_surfData.vecOffsetPos);
+    ped->GetPosition() = pos;
+    auto velocity = surface->GetMoveSpeed();
+    velocity.z = ped->GetMoveSpeed().z;
+    ped->SetVelocity(velocity);
+    auto turn = ped->GetTurnSpeed();
+    turn.z = surface->GetTurnSpeed().z;
+    ped->SetTurnSpeed(turn);
 }
 
 void CLocalPlayer::MoveHeadWithCamera()

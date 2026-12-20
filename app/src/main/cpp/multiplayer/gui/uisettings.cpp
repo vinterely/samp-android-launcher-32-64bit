@@ -11,6 +11,7 @@
 
 extern CSettings* pSettings;
 extern Chat* pChat;
+extern "C" bool IsClassicHudMode();
 
 /* scaling */
 ImVec2 UISettings::m_baseSize = ImVec2(640.0f, 480.0f);
@@ -104,32 +105,40 @@ void UISettings::Initialize(const ImVec2& display_size)
 	m_splashScreenPBarSize = m_splashScreenPBarSize * m_scaleFactor;
 
 	/* chat */
-	float chatX = 0.015f;
-	float chatY = 0.025f;
-	float chatW = 0.45f;
-	float chatFont = 20.0f;
+	float chatX, chatY, chatW, chatFont;
+	if (IsClassicHudMode()) {
+		chatX = 325.0f / 1920.0f; // 0.16927f
+		chatY = 25.0f / 1080.0f;  // 0.02315f
+		chatW = 1150.0f / 1920.0f;// 0.59895f
+		chatFont = 20.0f;
+	} else {
+		chatX = 0.015f;
+		chatY = 0.025f;
+		chatW = 0.450f;
+		chatFont = 20.0f;
 
-	if (pSettings) {
-		if (pSettings->Get().fChatPosX > 1.0f && display_size.x > 0.0f) {
-			chatX = pSettings->Get().fChatPosX / display_size.x;
-		} else if (pSettings->Get().fChatPosX > 0.0f) {
-			chatX = pSettings->Get().fChatPosX;
-		}
+		if (pSettings) {
+			if (pSettings->Get().fChatPosX > 1.0f && display_size.x > 0.0f) {
+				chatX = pSettings->Get().fChatPosX / display_size.x;
+			} else if (pSettings->Get().fChatPosX > 0.0f) {
+				chatX = pSettings->Get().fChatPosX;
+			}
 
-		if (pSettings->Get().fChatPosY > 1.0f && display_size.y > 0.0f) {
-			chatY = pSettings->Get().fChatPosY / display_size.y;
-		} else if (pSettings->Get().fChatPosY > 0.0f) {
-			chatY = pSettings->Get().fChatPosY;
-		}
+			if (pSettings->Get().fChatPosY > 1.0f && display_size.y > 0.0f) {
+				chatY = pSettings->Get().fChatPosY / display_size.y;
+			} else if (pSettings->Get().fChatPosY > 0.0f) {
+				chatY = pSettings->Get().fChatPosY;
+			}
 
-		if (pSettings->Get().fChatSizeX > 1.0f && display_size.x > 0.0f) {
-			chatW = pSettings->Get().fChatSizeX / display_size.x;
-		} else if (pSettings->Get().fChatSizeX > 0.0f) {
-			chatW = pSettings->Get().fChatSizeX;
-		}
+			if (pSettings->Get().fChatSizeX > 1.0f && display_size.x > 0.0f) {
+				chatW = pSettings->Get().fChatSizeX / display_size.x;
+			} else if (pSettings->Get().fChatSizeX > 0.0f) {
+				chatW = pSettings->Get().fChatSizeX;
+			}
 
-		if (pSettings->Get().fFontSize > 0.0f) {
-			chatFont = pSettings->Get().fFontSize;
+			if (pSettings->Get().fFontSize > 0.0f) {
+				chatFont = pSettings->Get().fFontSize;
+			}
 		}
 	}
 
@@ -159,32 +168,39 @@ void UISettings::Initialize(const ImVec2& display_size)
 
 	/* button voice */
 	m_buttonVoicePos = m_buttonVoicePos * m_scaleFactor;
-	m_buttonVoiceSize = m_buttonVoiceSize * m_scaleFactor;
+	const float micSize = ImMax(52.0f, 48.0f * m_scaleFactor.y);
+    m_buttonVoiceSize = ImVec2(micSize, micSize);
 }
 
 void UISettings::UpdateChatConfig(float xPercent, float yPercent, float widthPercent, int lines, float fontSize)
 {
-	if (xPercent < 0.0f || xPercent > 0.85f) {
-		xPercent = 0.015f;
-	}
-	if (yPercent < 0.0f || yPercent > 0.85f) {
-		yPercent = 0.025f;
-	}
+	if (IsClassicHudMode()) {
+		m_chatPosNorm = ImVec2(325.0f / 1920.0f, 25.0f / 1080.0f);
+		m_chatWidthNorm = 1150.0f / 1920.0f;
+		m_chatFontSize = 20.0f;
+	} else {
+		if (xPercent < 0.0f || xPercent > 0.85f) {
+			xPercent = 0.015f;
+		}
+		if (yPercent < 0.0f || yPercent > 0.85f) {
+			yPercent = 0.025f;
+		}
 
-	if (widthPercent > 1.0f) widthPercent = widthPercent / 100.0f;
-	if (widthPercent < 0.25f || widthPercent > 0.85f) widthPercent = 0.50f;
-	if (fontSize < 12.0f || fontSize > 36.0f) fontSize = 20.0f;
+		if (widthPercent > 1.0f) widthPercent = widthPercent / 100.0f;
+		if (widthPercent < 0.25f || widthPercent > 0.85f) widthPercent = 0.50f;
+		if (fontSize < 12.0f || fontSize > 36.0f) fontSize = 20.0f;
 
-	m_chatPosNorm = ImVec2(xPercent, yPercent);
-	m_chatWidthNorm = widthPercent;
-	m_chatFontSize = fontSize;
+		m_chatPosNorm = ImVec2(xPercent, yPercent);
+		m_chatWidthNorm = widthPercent;
+		m_chatFontSize = fontSize;
 
-	if (pSettings) {
-		pSettings->Get().fChatPosX = xPercent;
-		pSettings->Get().fChatPosY = yPercent;
-		pSettings->Get().fChatSizeX = widthPercent;
-		pSettings->Get().fFontSize = fontSize;
-		pSettings->Get().iChatMaxMessages = 250;
+		if (pSettings) {
+			pSettings->Get().fChatPosX = xPercent;
+			pSettings->Get().fChatPosY = yPercent;
+			pSettings->Get().fChatSizeX = widthPercent;
+			pSettings->Get().fFontSize = fontSize;
+			pSettings->Get().iChatMaxMessages = 250;
+		}
 	}
 
 	ImVec2 display_size = m_displaySize;
@@ -196,23 +212,33 @@ void UISettings::UpdateChatConfig(float xPercent, float yPercent, float widthPer
 		}
 	}
 
-	m_chatPos = ImVec2(display_size.x * m_chatPosNorm.x, display_size.y * m_chatPosNorm.y);
-	m_chatSize.x = display_size.x * m_chatWidthNorm;
-	if (m_chatSize.x < 360.0f) m_chatSize.x = 360.0f;
+	if (IsClassicHudMode()) {
+		m_chatPos = ImVec2(display_size.x * (325.0f / 1920.0f), display_size.y * (25.0f / 1080.0f));
+		m_chatSize.x = display_size.x * (1150.0f / 1920.0f);
+		float lineHeight = m_chatFontSize * 1.35f;
+		if (lineHeight < 16.0f) lineHeight = 16.0f;
+		m_chatDispMesssages = 8;
+		m_chatSize.y = (float)m_chatDispMesssages * lineHeight;
+		m_chatItemSize = ImVec2(m_chatSize.x, lineHeight);
+	} else {
+		m_chatPos = ImVec2(display_size.x * m_chatPosNorm.x, display_size.y * m_chatPosNorm.y);
+		m_chatSize.x = display_size.x * m_chatWidthNorm;
+		if (m_chatSize.x < 360.0f) m_chatSize.x = 360.0f;
 
-	float lineHeight = m_chatFontSize * 1.35f;
-	if (lineHeight < 16.0f) lineHeight = 16.0f;
+		float lineHeight = m_chatFontSize * 1.35f;
+		if (lineHeight < 16.0f) lineHeight = 16.0f;
 
-	// Target height ~35% of display height; derive integer visible lines so lines are never clipped awkwardly
-	float targetHeight = display_size.y * 0.35f;
-	int visibleLines = (int)(targetHeight / lineHeight);
-	if (visibleLines < 5) visibleLines = 5;
+		// Target height ~35% of display height; derive integer visible lines so lines are never clipped awkwardly
+		float targetHeight = display_size.y * 0.35f;
+		int visibleLines = (int)(targetHeight / lineHeight);
+		if (visibleLines < 5) visibleLines = 5;
 
-	m_chatDispMesssages = visibleLines;
-	m_chatSize.y = (float)visibleLines * lineHeight;
-	m_chatItemSize = ImVec2(m_chatSize.x, lineHeight);
+		m_chatDispMesssages = visibleLines;
+		m_chatSize.y = (float)visibleLines * lineHeight;
+		m_chatItemSize = ImVec2(m_chatSize.x, lineHeight);
+	}
 
-	if (pChat && ImGui::GetCurrentContext() != nullptr) {
+	if (pChat) {
 		pChat->setPosition(m_chatPos);
 		pChat->setFixedSize(m_chatSize);
 		pChat->setItemSize(m_chatItemSize);

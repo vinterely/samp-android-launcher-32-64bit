@@ -33,6 +33,7 @@ CVehicle::CVehicle(int iType, float fX, float fY, float fZ, float fRotation, boo
             return;
 		}
 		ScriptCommand(&create_car, iType, fX, fY, fZ, &m_dwGTAId);
+        if (!m_dwGTAId || !GamePool_Vehicle_GetAt(m_dwGTAId)) return;
 		ScriptCommand(&set_car_z_angle, m_dwGTAId, fRotation);
 		ScriptCommand(&car_gas_tank_explosion, m_dwGTAId, 0);
 		ScriptCommand(&set_car_hydraulics, m_dwGTAId, 0);
@@ -135,6 +136,7 @@ CVehicle::CVehicle(int iType, float fX, float fY, float fZ, float fRotation, boo
 
 CVehicle::~CVehicle()
 {
+    if (!m_pVehicle) return;
 	m_pVehicle = GamePool_Vehicle_GetAt(m_dwGTAId);
 
 	if (m_pVehicle) {

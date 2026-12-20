@@ -47,7 +47,7 @@ public class GameLaunchHelper {
         if (manifest != null && manifest.getLauncher() != null) {
             int remoteVerCode = manifest.getLauncher().getVersionCode();
             int currentVerCode = BuildConfig.VERSION_CODE;
-            if (remoteVerCode > 0 && remoteVerCode != currentVerCode) {
+            if (remoteVerCode > currentVerCode) {
                 if (BuildConfig.DEBUG) {
                     Log.i(TAG, "Forced update check (DEBUG build, not blocking): " + remoteVerCode + " vs " + currentVerCode);
                 } else {

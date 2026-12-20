@@ -2,6 +2,7 @@
 #include "../game/game.h"
 #include "netgame.h"
 #include "game/World.h"
+#include <bitset>
 
 extern CGame* pGame;
 extern CNetGame* pNetGame;
@@ -75,9 +76,10 @@ void C3DTextLabelPool::Render(ImGuiRenderer* renderer)
 	CPlayerPed *pPlayerPed = pGame->FindPlayerPed();
 	if(!pPlayerPed || !pPlayerPed->m_pPed) return;
 
-    static CCamera& TheCamera = *reinterpret_cast<CCamera*>(g_libGTASA + (VER_x32 ? 0x00951FA8 : 0xBBA8D0));
+    auto* vehicles = pNetGame ? pNetGame->GetVehiclePool() : nullptr;
+    std::bitset<MAX_VEHICLES> serverNames;
 
-	for (int i = 0; i < MAX_TEXT_LABELS; i++)
+    for (int i = 0; i < MAX_TEXT_LABELS; i++)
 	{
 		if (m_bSlotUsed[i]) {
             CPlayerPool *pPlayerPool = pNetGame->GetPlayerPool();
@@ -113,9 +115,13 @@ void C3DTextLabelPool::Render(ImGuiRenderer* renderer)
 				CVehiclePool *pVehiclePool = pNetGame->GetVehiclePool();
 				if (pVehiclePool && pVehiclePool->GetSlotState(pTextLabel->vehicleId)) {
 					CVehicle *pVehicle = pVehiclePool->GetAt(pTextLabel->vehicleId);
-					if (pVehicle && pVehicle->m_pVehicle->IsAdded() &&
+					if (pVehicle && pVehicle->m_pVehicle && pVehicle->m_pVehicle->IsAdded() &&
 						pVehicle->m_pVehicle->GetDistanceFromLocalPlayerPed() < pTextLabel->fDistance) {
 						RwMatrix matVehicle = pVehicle->m_pVehicle->GetMatrix().ToRwMatrix();
+                        const auto id = pTextLabel->vehicleId;
+                        const char* name = pVehiclePool->fallbackName[id];
+                        if (name && pTextLabel->text.find(name) != std::string::npos)
+                            serverNames.set(id);
 
 						vecTextPos.x = matVehicle.pos.x + pTextLabel->vecPos.x;
 						vecTextPos.y = matVehicle.pos.y + pTextLabel->vecPos.y;
@@ -127,11 +133,28 @@ void C3DTextLabelPool::Render(ImGuiRenderer* renderer)
 				}
 			}
 
-			if (pPlayerPed->m_pPed->GetDistanceFromPoint(pTextLabel->vecPos.x, pTextLabel->vecPos.y, pTextLabel->vecPos.z) <= pTextLabel->fDistance)
+			if (pTextLabel->vehicleId != INVALID_VEHICLE_ID || pTextLabel->playerId != INVALID_PLAYER_ID) continue;
+            if (pPlayerPed->m_pPed->GetDistanceFromPoint(pTextLabel->vecPos.x, pTextLabel->vecPos.y, pTextLabel->vecPos.z) <= pTextLabel->fDistance)
 				this->Draw(renderer, pTextLabel, vecTextPos, pTextLabel->text,
 						   pTextLabel->dwColor);
         }
 	}
+
+    // RealCars can suppress the server label. Do not consume a server label slot.
+    if (!vehicles || !pNetGame->GetPlayerPool() || !pNetGame->GetPlayerPool()->GetLocalPlayer()) return;
+    TEXT_LABEL label{};
+    label.fDistance = 20.f;
+    for (int id = 0; id < MAX_VEHICLES; ++id) {
+        const auto* name = vehicles->fallbackName[id];
+        if (!name || serverNames.test(id)) continue;
+        auto* vehicle = vehicles->GetAt(id);
+        if (!vehicle || !vehicle->m_pVehicle || !vehicle->m_pVehicle->IsAdded() ||
+            vehicle->m_pVehicle->GetDistanceFromLocalPlayerPed() > label.fDistance) continue;
+        auto pos = vehicle->m_pVehicle->GetPosition();
+        pos.z += 1.65f;
+        label.text = name;
+        Draw(renderer, &label, pos, label.text, 0xFFA500FFu);
+    }
 }
 
 void C3DTextLabelPool::Draw(ImGuiRenderer* renderer, TEXT_LABEL* label, CVector vecPos, const std::string& text, uint32_t dwColor)

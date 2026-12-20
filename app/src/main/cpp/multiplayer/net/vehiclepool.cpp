@@ -30,6 +30,7 @@ CVehiclePool::~CVehiclePool()
 // 0.3.7
 bool CVehiclePool::New(NEW_VEHICLE* new_veh)
 {
+    if (!new_veh || new_veh->VehicleID >= MAX_VEHICLES) return false;
     if (m_pVehicles[new_veh->VehicleID]) {
         //if (pUI) gui->chat()->addDebugMessage("Warning: vehicle %u was not deleted", new_veh->VehicleID);
         Delete(new_veh->VehicleID);
@@ -43,9 +44,11 @@ bool CVehiclePool::New(NEW_VEHICLE* new_veh)
             new_veh->fRotation,
             new_veh->byteAddSiren);
 
+    if (!pNewVehicle || !pNewVehicle->m_pVehicle) {
+        delete pNewVehicle;
+        return false;
+    }
     m_pVehicles[new_veh->VehicleID] = pNewVehicle;
-
-    if (!m_pVehicles[new_veh->VehicleID]) return false;
 
     if (new_veh->byteInteriorColor1 != 0xFF || new_veh->byteInreriorColor2 != 0xFF) {
         m_pVehicles[new_veh->VehicleID]->SetColor(new_veh->byteInteriorColor1, new_veh->byteInreriorColor2);
@@ -98,6 +101,7 @@ bool CVehiclePool::Delete(VEHICLEID VehicleID)
 
     m_bIsActive[VehicleID] = false;
     m_bIsMarker[VehicleID] = 0;
+    fallbackName[VehicleID] = nullptr;
     m_bVehicleSlotState[VehicleID] = false;
     delete m_pVehicles[VehicleID];
     m_pVehicles[VehicleID] = nullptr;

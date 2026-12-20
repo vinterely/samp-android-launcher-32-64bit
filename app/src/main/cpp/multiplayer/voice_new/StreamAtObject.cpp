@@ -24,7 +24,7 @@ void StreamAtObject::Tick() noexcept
     if(!pObjectPool) return;
 
     CObject *pObject = pObjectPool->GetAt(this->objectId);
-    if(!pObject) return;
+    if(!pObject || !pObject->m_pEntity) return;
 
     RwMatrix pObjectMatrix = pObject->m_pEntity->GetMatrix().ToRwMatrix();
 
@@ -51,7 +51,7 @@ void StreamAtObject::OnChannelCreate(const Channel& channel) noexcept
     if(!pObjectPool) return;
 
     CObject *pObject = pObjectPool->GetAt(this->objectId);
-    if(!pObject) return;
+    if(!pObject || !pObject->m_pEntity) return;
 
     RwMatrix pObjectMatrix = pObject->m_pEntity->GetMatrix().ToRwMatrix();
 

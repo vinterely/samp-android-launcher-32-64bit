@@ -49,6 +49,8 @@ CNetGame::CNetGame(const char* szHostOrIp, int iPort, const char *szPlayerName, 
 {
 	FLog("CNetGame initializing..");
 
+	ResetRemoveBuildings();
+
 	// voice
 	Network::OnRaknetConnect(szHostOrIp, iPort);
 
@@ -104,8 +106,9 @@ CNetGame::CNetGame(const char* szHostOrIp, int iPort, const char *szPlayerName, 
 // 0.3.7
 CNetGame::~CNetGame()
 {
+	ResetRemoveBuildings();
 	// voice
-	//Network::OnRaknetDisconnect();
+	Network::OnRaknetDisconnect();
 
 	m_pRakClient->Disconnect(0);
 	UnregisterRPCs(m_pRakClient);

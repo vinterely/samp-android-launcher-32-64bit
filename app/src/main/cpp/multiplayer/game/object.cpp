@@ -68,6 +68,42 @@ CObject::CObject(int iModel, CVector vecPos, CVector vecRot, float fDrawDistance
 
 
 
+	for (int i = 0; i < 16; i++)
+
+	{
+
+		m_MaterialTexture[i] = 0;
+
+		m_MaterialTextTexture[i] = 0;
+
+		m_dwMaterialColor[i] = 0;
+
+		m_iMaterialType[i] = 0;
+
+
+
+		/* material text */
+
+		m_szMaterialText[i] = nullptr;
+
+		m_iMaterialSize[i] = 0;
+
+		m_iMaterialFontSize[i] = 0;
+
+		m_dwMaterialFontColor[i] = 0;
+
+		m_dwMaterialBackColor[i] = 0;
+
+		m_iMaterialTextAlign[i] = 0;
+
+	}
+
+	m_bHasMaterial = false;
+
+	m_bHasMaterialText = false;
+
+
+
 	ScriptCommand(&create_object, iModel, vecPos.x, vecPos.y, vecPos.z, &m_dwGTAId);
 
     if(!m_dwGTAId) return;
@@ -112,42 +148,6 @@ CObject::CObject(int iModel, CVector vecPos, CVector vecRot, float fDrawDistance
 
 
 
-	for (int i = 0; i < 16; i++)
-
-	{
-
-		m_MaterialTexture[i] = 0;
-
-		m_MaterialTextTexture[i] = 0;
-
-		m_dwMaterialColor[i] = 0;
-
-		m_iMaterialType[i] = 0;
-
-
-
-		/* material text */
-
-		m_szMaterialText[i] = nullptr;
-
-		m_iMaterialSize[i] = 0;
-
-		m_iMaterialFontSize[i] = 0;
-
-		m_dwMaterialFontColor[i] = 0;
-
-		m_dwMaterialBackColor[i] = 0;
-
-		m_iMaterialTextAlign[i] = 0;
-
-	}
-
-	m_bHasMaterial = false;
-
-	m_bHasMaterialText = false;
-
-
-
 	m_bAttachedToPed = bAttached;
 
 
@@ -158,59 +158,27 @@ CObject::CObject(int iModel, CVector vecPos, CVector vecRot, float fDrawDistance
 
 
 
-CObject::~CObject()
-
+static void ReleaseMaterialSlot(CObject& obj, int index)
 {
+	auto release = [](uintptr_t& handle) {
+		// Generation failures use -1 to suppress retries.
+		if (handle && handle != uintptr_t(-1))
+			RwTextureDestroy(reinterpret_cast<RwTexture*>(handle));
+		handle = 0;
+	};
+	release(obj.m_MaterialTexture[index]);
+	release(obj.m_MaterialTextTexture[index]);
+	delete[] obj.m_szMaterialText[index];
+	obj.m_szMaterialText[index] = nullptr;
+	obj.m_iMaterialType[index] = 0;
+}
 
+CObject::~CObject()
+{
 	m_bHasMaterial = false;
-
-	for (int i = 0; i < 16; i++)
-
-	{
-
-		if (m_MaterialTexture[i])
-
-		{
-
-			RwTextureDestroy(reinterpret_cast<RwTexture*>(m_MaterialTexture[i]));
-
-			m_MaterialTexture[i] = 0;
-
-		}
-
-	}
-
-
-
 	m_bHasMaterialText = false;
-
-	for (int i = 0; i < 16; i++)
-
-	{
-
-		if (m_MaterialTextTexture[i] && m_MaterialTextTexture[i] != (uintptr_t)-1)
-
-		{
-
-			RwTextureDestroy(reinterpret_cast<RwTexture*>(m_MaterialTextTexture[i]));
-
-			m_MaterialTextTexture[i] = 0;
-
-		}
-
-		if (m_szMaterialText[i] != nullptr)
-
-		{
-
-			delete[] m_szMaterialText[i];
-
-			m_szMaterialText[i] = nullptr;
-
-		}
-
-	}
-
-
+	for (int i = 0; i < 16; ++i)
+		ReleaseMaterialSlot(*this, i);
 
 	if (m_pEntity)
 
@@ -746,24 +714,9 @@ void CObject::SetMaterial(int iModel, int iMaterialIndex, char* txdname, char* t
 
 
 
-	int iTryCount = 0;
-
-
-
-	if (iMaterialIndex < 16)
-
+	if (iMaterialIndex >= 0 && iMaterialIndex < 16)
 	{
-
-		if (m_MaterialTexture[iMaterialIndex]) {
-
-			RwTextureDestroy(reinterpret_cast<RwTexture *>(m_MaterialTexture[iMaterialIndex]));
-
-			m_MaterialTexture[iMaterialIndex] = 0;
-
-		}
-
-
-
+		ReleaseMaterialSlot(*this, iMaterialIndex);
 		uintptr_t tex = (uintptr_t)LoadTexture(texturename);
 
 		if (!tex && txdname && strlen(txdname) > 0 && strcmp(txdname, "none") != 0) {
@@ -802,43 +755,20 @@ void CObject::SetMaterialText(int index, char* text, int materialSize, char* fon
 
 {
 
-	if (index >= 16) return;
-
-
-
-	if (m_MaterialTextTexture[index]) {
-
-        RwTextureDestroy(reinterpret_cast<RwTexture *>(m_MaterialTextTexture[index]));
-
-		m_MaterialTextTexture[index] = 0;
-
-	}
-
-
-
-    m_MaterialTextIndex = index;
+	if (index < 0 || index >= 16 || !text) return;
+	const size_t length = strnlen(text, 2047);
+	char* copy = new char[length + 1];
+	memcpy(copy, text, length);
+	copy[length] = '\0';
+	ReleaseMaterialSlot(*this, index);
+	m_szMaterialText[index] = copy;
+	m_MaterialTextIndex = index;
 
 
 
 	m_dwMaterialColor[index] = 0;
 
 	m_iMaterialType[index] = MATERIAL_TYPE_TEXT;
-
-
-
-	if (m_szMaterialText[index] != nullptr) {
-
-		delete[] m_szMaterialText[index];
-
-		m_szMaterialText[index] = nullptr;
-
-	}
-
-
-
-	m_szMaterialText[index] = new char[2048];
-
-	strcpy(m_szMaterialText[index], text);
 
 
 

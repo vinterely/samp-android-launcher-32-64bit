@@ -1,74 +1,41 @@
 #pragma once
 #include "../../game/game.h"
 #include "../../game/util.h"
-
 #include "../../main.h"
-
 #include "../../settings.h"
 #include "util/CUtil.h"
 
-
 extern CSettings* pSettings;
+
+// The same vector glyph is used for local and remote voice indicators.
+enum class MicState { Unavailable, Ready, Transmitting };
+bool DrawVoiceIcon(ImVec2 a, ImVec2 b, MicState state);
 
 class VoiceButton : public Button
 {
 public:
-	VoiceButton() : Button("TALK", UISettings::fontSize() / 2) {
-		m_recording = false;
-		/* 5:3 aspect ratio */
-		//m_texture_micro_on = (RwTexture*)CUtil::LoadTextureFromDB("samp", "icon_micro_on");
-		//m_texture_micro_off = (RwTexture*)CUtil::LoadTextureFromDB("samp", "icon_micro_off");
-		m_texture_micro_on = (RwTexture*)CUtil::LoadTextureFromDB("samp", "voiceactive"); //default
-		//if (Server == 40) m_texture_micro_on = (RwTexture*)CUtil::LoadTextureFromDB("samp", "voiceactive");
-		//if (Server == 40) m_texture_micro_off = (RwTexture*)CUtil::LoadTextureFromDB("samp", "voicepassive");
-		m_texture_micro_off = (RwTexture*)CUtil::LoadTextureFromDB("samp", "voicepassive"); //default
-		//if (Server == 13) m_texture_micro_off = (RwTexture*)CUtil::LoadTextureFromDB("samp", "icon_micro_on");
-		//if (Server == 13) m_texture_micro_on = (RwTexture*)CUtil::LoadTextureFromDB("samp", "icon_micro_off");
-	}
+    VoiceButton() : Button("TALK", UISettings::fontSize() / 2) {}
 
-	virtual void draw(ImGuiRenderer* renderer) override
-	{
-		if(!pSettings->Get().bVoiceChatEnable) return;
+    void draw(ImGuiRenderer* renderer) override {
+        if (!pSettings || !pSettings->Get().bVoiceChatEnable) return;
+        if (!DrawVoiceIcon(absolutePosition(), absolutePosition() + size(), state))
+            Button::draw(renderer);
+    }
 
-		if (countdown > 0 && recording() == 1) countdown--;
-		if (countdown == 0 && recording() == 1) setRecording(0);
-		renderer->drawImage(absolutePosition(), absolutePosition() + size(),
-			recording() ? m_texture_micro_on->raster : m_texture_micro_off->raster);
-
-		//MyLog2("%f,%f",absolutePosition(), absolutePosition() + size());
-		//MyLog2("countdown %d", countdown);
-		//MyLog2("recording %d", recording());
-		//MyLog2("press %d", press);
-		
-	}
-
-	void touchPopEvent() override
-	{
-		countdown = 500;
-		setRecording(0);
-	}
-
-	void touchPushEvent() override
-	{
-			//setRecording(recording() ^ 1);
-		setRecording(1);
-		countdown = 500;
-	}
-
-	void setRecording(bool recording) 
-	{ 
-		if (recording == 1) countdown = 200;
-		m_recording = recording;
-		this->setCaptionColor(m_recording ? ImColor(1.0f, 0.0f, 0.0f) : ImColor(1.0f, 1.0f, 1.0f));
-	}
-
-	bool recording() const { return m_recording; }
+    // The game touch hook owns pointer capture. Generic widget releases must
+    // never turn off the microphone when another finger is moving the player.
+    void touchPopEvent() override {}
+    void touchPushEvent() override {}
+    void toggle() { setRecording(!requested); }
+    void setRecording(bool enabled) { requested = enabled && state != MicState::Unavailable; }
+    bool recording() const { return requested; }
+    void setState(MicState next) {
+        state = next;
+        if (next == MicState::Unavailable) requested = false;
+    }
+    void applyLayout(const ImVec2& screen);
 
 private:
-	bool m_recording;
-	RwTexture* m_texture_micro_on;
-	RwTexture* m_texture_micro_off;
-	//int countdown = 1000;
-public:
-	int countdown = 1000;
+    bool requested = false;
+    MicState state = MicState::Unavailable;
 };

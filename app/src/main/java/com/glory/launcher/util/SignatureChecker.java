@@ -21,8 +21,7 @@ public class SignatureChecker {
                 String appSignature = getSignature(packageInfo);
                 Log.d("SignatureChecker", "App Signature: " + appSignature);
 
-                String expectedSignature = ""; // Optional: Set release SHA-256 here
-                if (expectedSignature.isEmpty()) return true;
+                String expectedSignature = "d994a5eddcd6880b96223161ff90d7fb788edbec481351d4c01b6ea01366da50";
 
                 assert appSignature != null;
                 return appSignature.equalsIgnoreCase(expectedSignature);

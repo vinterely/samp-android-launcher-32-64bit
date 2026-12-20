@@ -1,22 +1,38 @@
-# Build and Gradle
 /build
 .gradle/
 app/.cxx/
 app/build/
-.cxx/
-*.iml
-.idea/
 local.properties
+.idea/
+*.iml
 
-# Android Keystores & Keys (Security)
+# Local-only build outputs and credentials
+.gradle/
+**/build/
+**/.cxx/
+.idea/
+*.iml
+local.properties
 *.jks
 *.keystore
 *.p12
+*.pfx
 *.pem
 *.key
-
-# Compiled outputs & logs
+**/google-services.json
+.env
+.env.*
+!*.env.example
+keystore.properties
+signing.properties
 *.apk
 *.aab
-*.log
-*.tmp
+crash.txt
+fault.txt
+
+# Local AI tool histories and settings
+.aider*
+.cursor/
+.claude/
+.codex/
+*.bak 

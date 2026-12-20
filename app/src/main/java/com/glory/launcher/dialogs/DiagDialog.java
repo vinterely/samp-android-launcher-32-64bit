@@ -105,7 +105,7 @@ public class DiagDialog extends Dialog {
         TextView symInfo = new TextView(getContext());
         String infoText = "Version Code: 113 (GLORYRP)\n" +
                 "Architectures: arm64-v8a, armeabi-v7a\n" +
-                "Symbols Directory: symbols/release/\n" +
+                "Symbols Directory: C:\\Users\\Vinter\\Documents\\TuranX64\\symbols\\113\\\n" +
                 "Data Dir: " + getGameDirectory();
         symInfo.setText(infoText);
         symInfo.setTextColor(Color.parseColor("#CCCCCC"));

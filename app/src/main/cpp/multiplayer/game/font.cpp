@@ -6,6 +6,48 @@ void CFont::Initialise() {
 	CHook::CallFunction<void>(g_libGTASA + (VER_x32 ? 0x0046FD8C + 1 : 0x55BFEC));
 }
 
+void CFont::StringToAscii(const char* str, uint16_t* ascii)
+{
+    const char* ptr = str;
+    while (*ptr) {
+        unsigned char ch1 = *ptr;
+        if (ch1 < 0x80) {
+            *ascii++ = ch1;
+        } else if (ch1 >= 0xC0 && ch1 <= 0xDF) {
+            unsigned char ch2 = ptr[1];
+            *ascii++ = ((ch1 & 0x1F) << 6) | (ch2 & 0x3F);
+            ptr++;
+        } else if (ch1 >= 0xE0 && ch1 <= 0xEF) {
+            unsigned char ch2 = ptr[1];
+            unsigned char ch3 = ptr[2];
+            *ascii++ = ((ch1 & 0x0F) << 12) | ((ch2 & 0x3F) << 6) | (ch3 & 0x3F);
+            ptr += 2;
+        } else if (ch1 >= 0xF0 && ch1 <= 0xF7) {
+            unsigned char ch2 = ptr[1];
+            unsigned char ch3 = ptr[2];
+            unsigned char ch4 = ptr[3];
+            *ascii++ = ((ch1 & 0x07) << 18) | ((ch2 & 0x3F) << 12) | ((ch3 & 0x3F) << 6) | (ch4 & 0x3F);
+            ptr += 3;
+        } else {
+            ptr++;
+        }
+        ptr++;
+    }
+    *ascii = 0;
+}
+
+void CFont::AsciiToGxtCharU8(uint16_t* ascii, uint16_t* gxt)
+{
+    while (*ascii) {
+        int v = static_cast<int>(*ascii);
+        if (v >= 32 && v <= 126)
+            *gxt++ = static_cast<uint16_t>(v);
+        else
+            *gxt++ = 63; // '?' fallback
+        ascii++;
+    }
+    *gxt = 0;
+}
 void CFont::AsciiToGxtChar(const char* ascii, uint16_t* gxt)
 {
 	return ((void(*)(const char*, uint16_t*))(g_libGTASA + (VER_x32 ? 0x005A83C0 + 1 : 0x6CBEF0)))(ascii, gxt);

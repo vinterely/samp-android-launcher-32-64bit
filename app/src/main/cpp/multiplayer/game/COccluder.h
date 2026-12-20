@@ -1,5 +1,5 @@
 //
-// Created by GLORY TEAM.
+// Created by Gor on 1/4/2025.
 //
 #include "../main.h"
 

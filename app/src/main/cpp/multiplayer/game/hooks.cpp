@@ -1,3 +1,5 @@
+#include "../gui/GloryHud.h"
+#include "ClassicHud.h"
 #include <GLES2/gl2.h>
 
 #include "../main.h"
@@ -7,6 +9,8 @@
 #include "game.h"
 
 #include "../net/netgame.h"
+#include "../net/RealCarModels.h"
+#include <atomic>
 
 #include "../gui/gui.h"
 
@@ -292,6 +296,7 @@ void ShowHud()
     {
 
         pGame->DisplayHUD(true);
+        pGame->EnableClock(false);
 
         return;
 
@@ -569,85 +574,11 @@ void Render2dStuff()
 
 
 
-    auto radar = CTouchInterface::m_pWidgets[WIDGET_RADAR];
-
-    if (radar) {
-
-        radar->m_bEnabled = true;
-
-        radar->m_Color = CRGBA(255, 255, 255, 255);
-
-
-
-        float centerX = 50.0f;
-
-        float centerY = 70.0f;
-
-        float radiusX = 45.0f;
-
-        float radiusY = 45.0f;
-
-
-
-        if (!IsClassicHudMode()) {
-
-            float virtWidth = (RsGlobal && RsGlobal->maximumHeight > 0)
-                ? (448.0f * (float)RsGlobal->maximumWidth / (float)RsGlobal->maximumHeight)
-                : 800.0f;
-
-            centerX = virtWidth - 85.0f;
-
-            centerY = 75.0f;
-
-            radiusX = 40.0f;
-
-            radiusY = 40.0f;
-
-        }
-
-
-
-        if (pSettings && pSettings->Get().fHudRadarX > 0.0f) {
-
-            centerX = pSettings->Get().fHudRadarX;
-
-            centerY = pSettings->Get().fHudRadarY;
-
-            radiusX = pSettings->Get().fHudRadarScale;
-
-            radiusY = (pSettings->Get().fHudRadarScaleY > 0.0f) ? pSettings->Get().fHudRadarScaleY : radiusX;
-
-        }
-
-
-
-        radar->m_fOriginX = centerX;
-
-        radar->m_fOriginY = centerY;
-
-        radar->m_fScaleX  = radiusX;
-
-        radar->m_fScaleY  = radiusY;
-
-
-
-        if (RsGlobal && RsGlobal->maximumHeight > 0) {
-
-            float mult = (float)RsGlobal->maximumHeight / 448.0f;
-
-            radar->m_RectScreen.left   = (centerX - radiusX) * mult;
-
-            radar->m_RectScreen.right  = (centerX + radiusX) * mult;
-
-            radar->m_RectScreen.top    = (centerY - radiusY) * mult;
-
-            radar->m_RectScreen.bottom = (centerY + radiusY) * mult;
-
-        }
-
+    if (IsClassicHudMode()) {
+        ClassicHud::UpdateRadarWidget();
+    } else {
+        GloryHud::UpdateRadarWidget();
     }
-
-
 
     // Reset CEntryExitManager::ms_exitEnterState so CHud::DrawRadar and CRadar::DrawMap never get skipped
 
@@ -713,7 +644,8 @@ int CRadar__SetCoordBlip_hook(int r0, float X, float Y, float Z, int r4, int r5,
 
 {
 
-    if (pNetGame && !strncmp(name, "CODEWAY", 7))
+    const int blip = CRadar__SetCoordBlip(r0, X, Y, Z, r4, r5, name);
+    if (pNetGame && name && !strncmp(name, "CODEWAY", 7))
 
     {
 
@@ -725,7 +657,7 @@ int CRadar__SetCoordBlip_hook(int r0, float X, float Y, float Z, int r4, int r5,
 
 
 
-        GPS::Set(pos, true);
+        GPS::Waypoint(blip, pos);
 
         RakNet::BitStream bsSend;
 
@@ -741,7 +673,7 @@ int CRadar__SetCoordBlip_hook(int r0, float X, float Y, float Z, int r4, int r5,
 
 
 
-    return CRadar__SetCoordBlip(r0, X, Y, Z, r4, r5, name);
+    return blip;
 
 }
 
@@ -772,6 +704,7 @@ void CRadar_DrawRadarGangOverlay_hook(uint32_t unk)
             pGangZonePool->Draw(unk);
 
         }
+        if (unk) GPS::DrawRoute(true); // pause map only; HUD draws the minimap route
 
     }
 
@@ -827,6 +760,29 @@ extern int iBuildingToRemoveCount;
 
 extern std::list<REMOVE_BUILDING_DATA> RemoveBuildingData;
 
+void (*CEntity_Add_orig)(CEntityGTA* pEntity, const CRect& rect);
+
+void CEntity_Add_hook(CEntityGTA* pEntity, const CRect& rect)
+{
+    if (pEntity && iBuildingToRemoveCount > 0)
+    {
+        eEntityType entityType = pEntity->GetType();
+        if (entityType == ENTITY_TYPE_BUILDING || entityType == ENTITY_TYPE_DUMMY ||
+            (entityType == ENTITY_TYPE_OBJECT && !IsSampServerObject(pEntity)))
+        {
+            if (ShouldRemoveBuilding(pEntity->m_nModelIndex, pEntity->GetPosition()))
+            {
+                pEntity->m_bUsesCollision = 0;
+                pEntity->m_bCollisionProcessed = 0;
+                pEntity->m_bIsVisible = 0;
+                return;
+            }
+        }
+    }
+
+    CEntity_Add_orig(pEntity, rect);
+}
+
 void (*CEntity_Render)(CEntityGTA* pEntity);
 
 int g_iLastRenderedObject;
@@ -861,37 +817,18 @@ void CEntity_Render_hook(CEntityGTA* pEntity)
 
         eEntityType entityType = pEntity->GetType();
 
-        if (entityType == ENTITY_TYPE_BUILDING || entityType == ENTITY_TYPE_DUMMY)
+        if (entityType == ENTITY_TYPE_BUILDING || entityType == ENTITY_TYPE_DUMMY ||
+            (entityType == ENTITY_TYPE_OBJECT && !IsSampServerObject(pEntity)))
 
         {
 
-            uint16_t modelId = pEntity->m_nModelIndex;
-
-            const CVector& pos = pEntity->GetPosition();
-
-
-
-            for (const auto &entry : RemoveBuildingData)
+            if (ShouldRemoveBuilding(pEntity->m_nModelIndex, pEntity->GetPosition()))
 
             {
 
-                if (entry.usModelIndex == (uint16_t)-1 || entry.usModelIndex == modelId)
+                HideEntity(pEntity);
 
-                {
-
-                    float fDistance = GetDistance(entry.vecPos, pos);
-
-                    if (fDistance <= entry.fRange)
-
-                    {
-
-                        HideEntity(pEntity);
-
-                        return;
-
-                    }
-
-                }
+                return;
 
             }
 
@@ -917,6 +854,13 @@ void CObject_Render_hook(CObjectGta* thiz)
 
     if (!thiz) return;
 
+    if (iBuildingToRemoveCount > 0 && !IsSampServerObject(thiz) &&
+        ShouldRemoveBuilding(thiz->m_nModelIndex, thiz->GetPosition()))
+    {
+        HideEntity(thiz);
+        return;
+    }
+
 
 
 #if defined(ENABLE_RENDER_DIAGNOSTICS) || defined(DIAG_BUILD)
@@ -933,6 +877,9 @@ void CObject_Render_hook(CObjectGta* thiz)
 
 
 
+    SavedObjectMaterials savedMaterials;
+    bool hasSavedMaterials = false;
+
     if (pNetGame && pNetGame->GetObjectPool())
 
     {
@@ -945,29 +892,13 @@ void CObject_Render_hook(CObjectGta* thiz)
 
             RwObject* rwObject = (RwObject*)pObject->m_pEntity->m_pRwObject;
 
-            if (rwObject && rwObject->parent)
+            if (rwObject && rwObject->parent && (pObject->m_bHasMaterial || pObject->m_bHasMaterialText))
 
             {
 
-                // SetObjectMaterial
+                ApplyAndSaveObjectMaterials((RwFrame*)rwObject->parent, pObject, &savedMaterials);
 
-                if (pObject->m_bHasMaterial || pObject->m_bHasMaterialText)
-
-                {
-
-                    RwFrameForAllObjects((RwFrame*)rwObject->parent, (RwObject *(*)(RwObject *, void *))ObjectMaterialCallBack, pObject);
-
-                }
-
-                // SetObjectMaterialText
-
-                if (pObject->m_bHasMaterialText)
-
-                {
-
-                    RwFrameForAllObjects((RwFrame*)rwObject->parent, (RwObject *(*)(RwObject *, void *))ObjectMaterialTextCallBack, pObject);
-
-                }
+                hasSavedMaterials = true;
 
             }
 
@@ -978,6 +909,14 @@ void CObject_Render_hook(CObjectGta* thiz)
 
 
     CObject_Render(thiz);
+
+    if (hasSavedMaterials)
+
+    {
+
+        RestoreObjectMaterials(&savedMaterials);
+
+    }
 
 }
 
@@ -1106,219 +1045,127 @@ uint32_t CHudColours__GetIntColour(uintptr* thiz, uint8 colour_id)
 void (*AND_TouchEvent)(int type, int num, int posX, int posY);
 
 void AND_TouchEvent_hook(int type, int num, int posX, int posY)
-
 {
+    if (!pGame || !pUI) return AND_TouchEvent(type, num, posX, posY);
+    // Consume only the finger that pressed TALK, including releases outside its bounds.
+    static int talkPointer = -1;
+    auto* talk = pUI->voicebutton();
+    if (talkPointer == num && type != 2) {
+        if (type == 1) {
+            talkPointer = -1;
+        }
+        return;
+    }
+    if (type == 2 && talkPointer == num) talkPointer = -1;
+    if (type == 2 && talk && talk->visible() && pUI->visible() && !pGame->IsGamePaused()
+        && !pUI->keyboard()->visible() && !pUI->dialog()->visible()
+        && talk->contains(ImVec2(posX, posY))) {
+        if (talkPointer < 0) {
+            talkPointer = num;
+            talk->toggle();
+        }
+        return;
+    }
 
     // imgui
-
     if (pUI) {
-
         pUI->OnTouchEvent(type, num, posX, posY);
-
     }
-
-
 
     if (pGame->IsGamePaused())
-
         return AND_TouchEvent(type, num, posX, posY);
 
-
-
     if (pUI != nullptr)
-
     {
-
         switch (type)
-
         {
-
             case 2: // push
-
                 pUI->touchEvent(ImVec2(posX, posY), TouchType::push);
-
                 break;
-
-
 
             case 3: // move
-
                 pUI->touchEvent(ImVec2(posX, posY), TouchType::move);
-
                 break;
-
-
 
             case 1: // pop
-
                 pUI->touchEvent(ImVec2(posX, posY), TouchType::pop);
-
                 break;
-
         }
-
-
-
-
-
-
 
         if (pUI->keyboard()->visible() || pUI->dialog()->visible()) {
-
             AND_TouchEvent(1, 0, 0, 0);
-
             return;
-
         }
-
-
 
         if (pUI->isKeysWindowHovered(ImVec2(posX, posY))) {
-
             AND_TouchEvent(1, 0, 0, 0);
-
             return;
-
         }
 
+        // Radar touch detection (Prioritized over chat so chat never swallows radar taps)
+        static bool s_bRadarTouchDown = false;
+        static int s_iRadarDownPointer = -1;
+        static int s_iRadarDownX = 0;
+        static int s_iRadarDownY = 0;
 
-
-        if (!Diag_IsNoChatTouch() && pChat && pChat->isVisible() && (pChat->contains(ImVec2(posX, posY)) || pChat->isInteracting())) {
-
-            AND_TouchEvent(1, 0, 0, 0);
-
-            return;
-
+        bool bInsideRadar = false;
+        if (IsClassicHudMode()) {
+            bInsideRadar = ClassicHud::IsRadarTouch((float)posX, (float)posY);
+        } else {
+            bInsideRadar = GloryHud::IsRadarTouch((float)posX, (float)posY);
         }
-
-        else
-
-        {
-
-            if (pNetGame && pNetGame->GetTextDrawPool())
-
-            {
-
-                if (!pNetGame->GetTextDrawPool()->onTouchEvent(type, num, posX, posY)) {
-
-                    return AND_TouchEvent(1, 0, 0, 0);
-
-                }
-
-            }
-
-        }
-
-    }
-
-
-
-    // Check Radar tap to open map
-
-    static bool s_bRadarTouchDown = false;
-
-    static int s_iRadarDownPointer = -1;
-
-    static int s_iRadarDownX = 0;
-
-    static int s_iRadarDownY = 0;
-
-
-
-    auto radarWidget = (CTouchInterface::m_pWidgets) ? CTouchInterface::m_pWidgets[WIDGET_RADAR] : nullptr;
-
-    if (radarWidget && radarWidget->m_bEnabled)
-
-    {
-
-        float pad = 20.0f;
-
-        bool bInside = (posX >= (radarWidget->m_RectScreen.left - pad) &&
-
-                        posX <= (radarWidget->m_RectScreen.right + pad) &&
-
-                        posY >= (radarWidget->m_RectScreen.top - pad) &&
-
-                        posY <= (radarWidget->m_RectScreen.bottom + pad));
-
-
 
         if (type == 2) // TOUCH_PUSH
-
         {
-
-            if (bInside) {
-
+            if (bInsideRadar) {
                 s_bRadarTouchDown = true;
-
                 s_iRadarDownPointer = num;
-
                 s_iRadarDownX = posX;
-
                 s_iRadarDownY = posY;
-
                 AND_TouchEvent(1, 0, 0, 0);
-
                 return;
-
             }
-
         }
-
         else if (type == 1) // TOUCH_POP
-
         {
-
             if (s_bRadarTouchDown && (s_iRadarDownPointer == num || s_iRadarDownPointer == -1)) {
-
                 s_bRadarTouchDown = false;
-
                 s_iRadarDownPointer = -1;
-
-                if (abs(posX - s_iRadarDownX) < 80 && abs(posY - s_iRadarDownY) < 80) {
-
-
+                if (abs(posX - s_iRadarDownX) < 140 && abs(posY - s_iRadarDownY) < 140) {
                     TriggerOpenMap();
-
                 }
-
                 AND_TouchEvent(1, 0, 0, 0);
-
                 return;
-
             }
-
         }
-
         else if (type == 3) // TOUCH_MOVE
-
         {
-
-            if (s_bRadarTouchDown && s_iRadarDownPointer == num) {
-
+            if (s_bRadarTouchDown && (s_iRadarDownPointer == num || s_iRadarDownPointer == -1)) {
                 AND_TouchEvent(1, 0, 0, 0);
-
                 return;
-
             }
-
         }
 
+        if (!Diag_IsNoChatTouch() && pChat && pChat->isVisible() && (pChat->contains(ImVec2(posX, posY)) || pChat->isInteracting())) {
+            AND_TouchEvent(1, 0, 0, 0);
+            return;
+        }
+        else
+        {
+            if (pNetGame && pNetGame->GetTextDrawPool())
+            {
+                if (!pNetGame->GetTextDrawPool()->onTouchEvent(type, num, posX, posY)) {
+                    return AND_TouchEvent(1, 0, 0, 0);
+                }
+            }
+        }
     }
 
-
-
     if (pGame->IsGameInputEnabled())
-
         AND_TouchEvent(type, num, posX, posY);
-
     else
-
         AND_TouchEvent(1, 0, 0, 0);
-
 }
-
-
 
 uint32_t (*CPed__GetWeaponSkill)(CPedGTA *thiz, uint32_t weaponType);
 
@@ -2381,6 +2228,8 @@ void (*DrawCrosshair)(uintptr_t* thiz);
 void DrawCrosshair_hook(uintptr_t* thiz)
 
 {
+    extern void ScrGameTextTick();
+    ScrGameTextTick();
 
     float save1 = CCamera::m_f3rdPersonCHairMultX;
 
@@ -2606,19 +2455,31 @@ uintptr_t CTxdStore__TxdStoreFindCB_hook(const char *a1)
 
 
 
-int (*CCustomRoadsignMgr_RenderRoadsignAtomic)(int a1, int a2);
+#include <sys/mman.h>
+#include <unistd.h>
 
-int CCustomRoadsignMgr_RenderRoadsignAtomic_hook(int a1, int a2)
+static inline bool IsValidAddress(uintptr_t addr);
+static RpAtomic* (*CCustomRoadsignMgr_RenderRoadsignAtomic)(RpAtomic*, const CVector*);
 
-{
-
-    if ( a1 )
-
-        return CCustomRoadsignMgr_RenderRoadsignAtomic(a1, a2);
-
+// The native renderer reads the frame before testing the sign for visibility.
+// A streamed-out sign may have no atomic or frame left.
+static bool RoadsignMapped(const void* ptr, size_t size) {
+    auto address = reinterpret_cast<uintptr_t>(ptr);
+    if (!IsValidAddress(address) || address % alignof(uint32_t)) return false;
+    static const uintptr_t page = static_cast<uintptr_t>(getpagesize());
+    const uintptr_t base = address & ~(page - 1);
+    unsigned char resident[2]{};
+    return mincore(reinterpret_cast<void*>(base), address - base + size, resident) == 0;
 }
 
-
+static RpAtomic* CCustomRoadsignMgr_RenderRoadsignAtomic_hook(RpAtomic* atomic, const CVector* camera)
+{
+    if (!camera || !RoadsignMapped(atomic, sizeof(RpAtomic)) ||
+        atomic->object.object.type != rpATOMIC || !atomic->renderCallBack ||
+        !RoadsignMapped(RpAtomicGetFrame(atomic), sizeof(RwFrame)) ||
+        !RoadsignMapped(atomic->geometry, sizeof(RpGeometry))) return nullptr;
+    return CCustomRoadsignMgr_RenderRoadsignAtomic(atomic, camera);
+}
 
 int (*_RwTextureDestroy)(int a1);
 
@@ -2698,7 +2559,9 @@ static inline bool IsValidAddress(uintptr_t addr)
 
     } else {
 
-        return (addr >= 0x1000 && addr <= 0x00007FFFFFFFFFFFULL);
+        uintptr_t untagged = addr & 0x00FFFFFFFFFFFFFFULL;
+
+        return (untagged >= 0x1000 && untagged <= 0x00007FFFFFFFFFFFULL);
 
     }
 
@@ -2706,169 +2569,53 @@ static inline bool IsValidAddress(uintptr_t addr)
 
 
 
-// Safe dummy material to prevent SIGSEGV fault 0xb when mesh->material is null in 64-bit CCustomBuildingDNPipeline
+static bool InvalidMesh(const char* reason, const void* entry, unsigned mesh) {
+    static std::atomic<unsigned> reports{0};
+    if (reports.fetch_add(1, std::memory_order_relaxed) < 16)
+        LOGE("Render rejected entry=%p mesh=%u reason=%s", entry, mesh, reason);
+    return false;
+}
 
-static struct {
+static bool CheckResEntryValid(const RwResEntry* entry, uint32_t flags) {
+    // _rxOpenGLInstance allocates a 4-byte header followed by packed mesh records.
+    constexpr size_t stride = sizeof(RxOpenGLMeshInstanceData);
+    constexpr size_t materialOffset = offsetof(RxOpenGLMeshInstanceData, material);
+    static_assert(sizeof(RwResEntry) == (VER_x32 ? 24 : 48));
+    static_assert(stride == (VER_x32 ? 56 : 88));
+    static_assert(materialOffset == (VER_x32 ? 48 : 72));
+    if (!IsValidAddress(reinterpret_cast<uintptr_t>(entry)) || entry->size < 4)
+        return InvalidMesh("entry header", entry, 0);
+    const auto* data = reinterpret_cast<const uint8_t*>(entry + 1);
+    uint16_t count;
+    memcpy(&count, data + 2, sizeof(count));
+    if (count > (entry->size - 4) / stride)
+        return InvalidMesh("mesh count exceeds entry", entry, count);
 
-    void* texture;
-
-    uint8_t r, g, b, a;
-
-    uint32_t pad[8];
-
-} s_SafeDefaultMaterial = { nullptr, 255, 255, 255, 255, {0} };
-
-
-
-// Sanitizes ResEntry mesh materials and textures in-place.
-
-// Never drops atomics or aborts rendering, ensuring world geometry is fully rendered.
-
-static inline bool CheckResEntryValid(RwResEntry* resEntry, uint32_t flags)
-
-{
-
-    if (!resEntry || !IsValidAddress((uintptr_t)resEntry)) return false;
-
-    uint32_t validFlag = flags & 0x84;
-
-
-
-    if (VER_x32)
-
-    {
-
-        uint16_t size = *(uint16_t*)((uintptr_t)resEntry + 26);
-
-        if (size > 2048) return true;
-
-        if (size)
-
-        {
-
-            uintptr_t arr = (uintptr_t)resEntry + 28;
-
-            for (int i = 0; i < size; i++)
-
-            {
-
-                uintptr_t mesh = arr + i * 56;
-
-                uintptr_t validate = *(uintptr_t*)(mesh + 48);
-
-                if (!validate || validate > 0xFFFFFF00 || validate < 0x1000) {
-
-                    *(uintptr_t*)(mesh + 48) = (uintptr_t)&s_SafeDefaultMaterial;
-
-                    continue;
-
-                }
-
-                if (validFlag) {
-
-                    uintptr_t* v4 = *(uintptr_t**)validate;
-
-                    if (!v4 || (uintptr_t)v4 > 0xFFFFFF00 || (uintptr_t)v4 < 0x1000) {
-
-                        *(uintptr_t*)validate = 0;
-
-                        continue;
-
-                    }
-
-                    uintptr_t tex = *(uintptr_t*)v4;
-
-                    if (!tex || tex < 0x1000 || tex > 0xFFFFFF00) {
-
-                        *(uintptr_t*)validate = 0;
-
-                        continue;
-
-                    }
-
-                }
-
-            }
-
-        }
-
+    for (unsigned i = 0; i < count; ++i) {
+        // The pointer is only 4-byte aligned on ARM64. Never write a fake
+        // material into the resource or clear a shared material's texture.
+        RpMaterial* material;
+        memcpy(&material, data + 4 + i * stride + materialOffset, sizeof(material));
+        if (!IsValidAddress(reinterpret_cast<uintptr_t>(material)))
+            return InvalidMesh("material", entry, i);
+        if (!(flags & 0x84) || !material->texture) continue;
+        if (!IsValidAddress(reinterpret_cast<uintptr_t>(material->texture)) ||
+            !IsValidAddress(reinterpret_cast<uintptr_t>(material->texture->raster)))
+            return InvalidMesh("texture or raster", entry, i);
     }
-
-    else
-
-    {
-
-        uint16_t size = *(uint16_t*)((uintptr_t)resEntry + 0x32);
-
-        if (size > 2048) return true;
-
-        if (size)
-
-        {
-
-            uintptr_t arr = (uintptr_t)resEntry + 0x34;
-
-            for (int i = 0; i < size; i++)
-
-            {
-
-                uintptr_t mesh = arr + i * 0x58;
-
-                uintptr_t validate = *(uintptr_t*)(mesh + 0x48);
-
-                if (!validate || validate < 0x1000 || validate > 0x00007FFFFFFFFFFFULL) {
-
-                    *(uintptr_t*)(mesh + 0x48) = (uintptr_t)&s_SafeDefaultMaterial;
-
-                    continue;
-
-                }
-
-                if (validFlag) {
-
-                    uintptr_t* v4 = *(uintptr_t**)validate;
-
-                    if (!v4 || (uintptr_t)v4 < 0x1000 || (uintptr_t)v4 > 0x00007FFFFFFFFFFFULL) {
-
-                        *(uintptr_t*)validate = 0;
-
-                        continue;
-
-                    }
-
-                    uintptr_t tex = *(uintptr_t*)v4;
-
-                    if (!tex || tex < 0x1000 || tex > 0x00007FFFFFFFFFFFULL) {
-
-                        *(uintptr_t*)validate = 0;
-
-                        continue;
-
-                    }
-
-                }
-
-            }
-
-        }
-
-    }
-
     return true;
-
 }
 
+void (*CCustomBuildingPipeline__CustomPipeRenderCB)(RwResEntry* resEntry, void* object, uint8_t type, uint32_t flags);
 
-
-int (*CCustomBuildingPipeline__CustomPipeRenderCB)(RwResEntry* resEntry, uintptr_t object, uint8_t type, uint32_t flags);
-
-int CCustomBuildingPipeline__CustomPipeRenderCB_hook(RwResEntry* resEntry, uintptr_t object, uint8_t type, uint32_t flags)
+void CCustomBuildingPipeline__CustomPipeRenderCB_hook(RwResEntry* resEntry, void* object, uint8_t type, uint32_t flags)
 
 {
 
     if (!resEntry || !flags || !CCustomBuildingPipeline__CustomPipeRenderCB)
 
-        return 0;
+        return;
+    if (!CheckResEntryValid(resEntry, flags)) return;
 
 
 
@@ -2876,13 +2623,13 @@ int CCustomBuildingPipeline__CustomPipeRenderCB_hook(RwResEntry* resEntry, uintp
 
     g_RenderBreadcrumb.resEntryPtr = (uintptr_t)resEntry;
 
-    g_RenderBreadcrumb.objectPtr = object;
+    g_RenderBreadcrumb.objectPtr = (uintptr_t)object;
 
     g_RenderBreadcrumb.pipeType = (uint32_t)type;
 
     g_RenderBreadcrumb.pipeFlags = flags;
 
-    RpAtomic* pAtomic = (type == 1 && object && IsValidAddress(object)) ? (RpAtomic*)object : nullptr;
+    RpAtomic* pAtomic = (type == 1 && object && IsValidAddress((uintptr_t)object)) ? (RpAtomic*)object : nullptr;
 
     g_RenderBreadcrumb.geometryPtr = pAtomic ? (uintptr_t)pAtomic->geometry : 0;
 
@@ -2895,12 +2642,6 @@ int CCustomBuildingPipeline__CustomPipeRenderCB_hook(RwResEntry* resEntry, uintp
     g_RenderBreadcrumb.pipeRenderCount++;
 
 #endif
-
-
-
-    CheckResEntryValid(resEntry, flags);
-
-
 
     return CCustomBuildingPipeline__CustomPipeRenderCB(resEntry, object, type, flags);
 
@@ -2908,15 +2649,16 @@ int CCustomBuildingPipeline__CustomPipeRenderCB_hook(RwResEntry* resEntry, uintp
 
 
 
-int (*CCustomCarEnvMapPipeline__CustomPipeRenderCB)(RwResEntry* resEntry, uintptr_t object, uint8_t type, uint32_t flags);
+void (*CCustomCarEnvMapPipeline__CustomPipeRenderCB)(RwResEntry* resEntry, void* object, uint8_t type, uint32_t flags);
 
-int CCustomCarEnvMapPipeline__CustomPipeRenderCB_hook(RwResEntry* resEntry, uintptr_t object, uint8_t type, uint32_t flags)
+void CCustomCarEnvMapPipeline__CustomPipeRenderCB_hook(RwResEntry* resEntry, void* object, uint8_t type, uint32_t flags)
 
 {
 
     if (!resEntry || !flags || !CCustomCarEnvMapPipeline__CustomPipeRenderCB)
 
-        return 0;
+        return;
+    if (!CheckResEntryValid(resEntry, flags)) return;
 
 
 
@@ -2924,13 +2666,13 @@ int CCustomCarEnvMapPipeline__CustomPipeRenderCB_hook(RwResEntry* resEntry, uint
 
     g_RenderBreadcrumb.resEntryPtr = (uintptr_t)resEntry;
 
-    g_RenderBreadcrumb.objectPtr = object;
+    g_RenderBreadcrumb.objectPtr = (uintptr_t)object;
 
     g_RenderBreadcrumb.pipeType = (uint32_t)type;
 
     g_RenderBreadcrumb.pipeFlags = flags;
 
-    RpAtomic* pAtomic = (type == 1 && object && IsValidAddress(object)) ? (RpAtomic*)object : nullptr;
+    RpAtomic* pAtomic = (type == 1 && object && IsValidAddress((uintptr_t)object)) ? (RpAtomic*)object : nullptr;
 
     g_RenderBreadcrumb.geometryPtr = pAtomic ? (uintptr_t)pAtomic->geometry : 0;
 
@@ -2943,12 +2685,6 @@ int CCustomCarEnvMapPipeline__CustomPipeRenderCB_hook(RwResEntry* resEntry, uint
     g_RenderBreadcrumb.pipeRenderCount++;
 
 #endif
-
-
-
-    CheckResEntryValid(resEntry, flags);
-
-
 
     return CCustomCarEnvMapPipeline__CustomPipeRenderCB(resEntry, object, type, flags);
 
@@ -2956,15 +2692,16 @@ int CCustomCarEnvMapPipeline__CustomPipeRenderCB_hook(RwResEntry* resEntry, uint
 
 
 
-int (*rxOpenGLDefaultAllInOneRenderCB)(RwResEntry* resEntry, uintptr_t object, uint8_t type, uint32_t flags);
+void (*rxOpenGLDefaultAllInOneRenderCB)(RwResEntry* resEntry, void* object, uint8_t type, uint32_t flags);
 
-int rxOpenGLDefaultAllInOneRenderCB_hook(RwResEntry* resEntry, uintptr_t object, uint8_t type, uint32_t flags)
+void rxOpenGLDefaultAllInOneRenderCB_hook(RwResEntry* resEntry, void* object, uint8_t type, uint32_t flags)
 
 {
 
     if (!resEntry || !flags || !rxOpenGLDefaultAllInOneRenderCB)
 
-        return 0;
+        return;
+    if (!CheckResEntryValid(resEntry, flags)) return;
 
 
 
@@ -2972,13 +2709,13 @@ int rxOpenGLDefaultAllInOneRenderCB_hook(RwResEntry* resEntry, uintptr_t object,
 
     g_RenderBreadcrumb.resEntryPtr = (uintptr_t)resEntry;
 
-    g_RenderBreadcrumb.objectPtr = object;
+    g_RenderBreadcrumb.objectPtr = (uintptr_t)object;
 
     g_RenderBreadcrumb.pipeType = (uint32_t)type;
 
     g_RenderBreadcrumb.pipeFlags = flags;
 
-    RpAtomic* pAtomic = (type == 1 && object && IsValidAddress(object)) ? (RpAtomic*)object : nullptr;
+    RpAtomic* pAtomic = (type == 1 && object && IsValidAddress((uintptr_t)object)) ? (RpAtomic*)object : nullptr;
 
     g_RenderBreadcrumb.geometryPtr = pAtomic ? (uintptr_t)pAtomic->geometry : 0;
 
@@ -2991,12 +2728,6 @@ int rxOpenGLDefaultAllInOneRenderCB_hook(RwResEntry* resEntry, uintptr_t object,
     g_RenderBreadcrumb.pipeRenderCount++;
 
 #endif
-
-
-
-    CheckResEntryValid(resEntry, flags);
-
-
 
     return rxOpenGLDefaultAllInOneRenderCB(resEntry, object, type, flags);
 
@@ -3006,15 +2737,16 @@ int rxOpenGLDefaultAllInOneRenderCB_hook(RwResEntry* resEntry, uintptr_t object,
 
 // 00677CB4
 
-int (*CCustomBuildingDNPipeline__CustomPipeRenderCB)(RwResEntry* resEntry, uintptr_t object, uint8_t type, uint32_t flags);
+void (*CCustomBuildingDNPipeline__CustomPipeRenderCB)(RwResEntry* resEntry, void* object, uint8_t type, uint32_t flags);
 
-int CCustomBuildingDNPipeline__CustomPipeRenderCB_hook(RwResEntry* resEntry, uintptr_t object, uint8_t type, uint32_t flags)
+void CCustomBuildingDNPipeline__CustomPipeRenderCB_hook(RwResEntry* resEntry, void* object, uint8_t type, uint32_t flags)
 
 {
 
     if (!resEntry || !flags || !CCustomBuildingDNPipeline__CustomPipeRenderCB)
 
-        return 0;
+        return;
+    if (!CheckResEntryValid(resEntry, flags)) return;
 
 
 
@@ -3022,13 +2754,13 @@ int CCustomBuildingDNPipeline__CustomPipeRenderCB_hook(RwResEntry* resEntry, uin
 
     g_RenderBreadcrumb.resEntryPtr = (uintptr_t)resEntry;
 
-    g_RenderBreadcrumb.objectPtr = object;
+    g_RenderBreadcrumb.objectPtr = (uintptr_t)object;
 
     g_RenderBreadcrumb.pipeType = (uint32_t)type;
 
     g_RenderBreadcrumb.pipeFlags = flags;
 
-    RpAtomic* pAtomic = (type == 1 && object && IsValidAddress(object)) ? (RpAtomic*)object : nullptr;
+    RpAtomic* pAtomic = (type == 1 && object && IsValidAddress((uintptr_t)object)) ? (RpAtomic*)object : nullptr;
 
     g_RenderBreadcrumb.geometryPtr = pAtomic ? (uintptr_t)pAtomic->geometry : 0;
 
@@ -3041,12 +2773,6 @@ int CCustomBuildingDNPipeline__CustomPipeRenderCB_hook(RwResEntry* resEntry, uin
     g_RenderBreadcrumb.pipeRenderCount++;
 
 #endif
-
-
-
-    CheckResEntryValid(resEntry, flags);
-
-
 
     return CCustomBuildingDNPipeline__CustomPipeRenderCB(resEntry, object, type, flags);
 
@@ -3126,9 +2852,40 @@ void rxPacketDestroy_hook(RxPacket* pkt)
 
 
 
-extern VehicleAudioPropertiesStruct VehicleAudioProperties[20000];
+namespace {
+// GTA 2.10 indexes gVehicleAudioSettings by (model - 400) without a range check.
+int16_t AudioModel(int model) {
+    if (model >= 400 && model <= 611) return static_cast<int16_t>(model);
+    const auto* entry = RealCar::find(model);
+    return entry && entry->baseModel >= 400 && entry->baseModel <= 611
+        ? static_cast<int16_t>(entry->baseModel) : 400;
+}
 
+// Preserve the native aggregate return ABI (hidden result in r0 / x8).
+struct AudioSettings { uint32_t words[9]; };
+static_assert(sizeof(AudioSettings) == 0x24);
+AudioSettings (*getAudioSettings)(void*, int16_t);
+AudioSettings GetAudioSettings(void* audio, int16_t model) {
+    return getAudioSettings(audio, AudioModel(model));
+}
 
+void (*initVehicleAudio)(void*, CEntityGTA*);
+void InitVehicleAudio(void* audio, CEntityGTA* entity) {
+    // Both ABIs inline the table lookup in Initialise, bypassing the getter.
+    // The vehicle is under construction. Restore its real ID before returning.
+    const auto id = entity->m_nModelIndex;
+    const auto base = AudioModel(id);
+    if (base == id) return initVehicleAudio(audio, entity);
+    struct RestoreId {
+        CEntityGTA* entity;
+        uint16_t id;
+        ~RestoreId() { entity->m_nModelIndex = id; }
+    } restore{entity, id};
+    LOGI("RealCar audio model=%u base=%d", unsigned(id), int(base));
+    entity->m_nModelIndex = base;
+    initVehicleAudio(audio, entity);
+}
+}
 
 void (*CRadar_ClearBlip)(uint32_t a2);
 
@@ -3152,16 +2909,7 @@ void CRadar_ClearBlip_hook(uint32_t a2)
 
 
 
-    int32 raceBlipIndex = *(int32 *)(g_libGTASA + (VER_x32 ? 0x6E00BC : 0x8BE7E8));
-
-    if (raceBlipIndex == a2) {
-
-        GPS::Set(pGame->m_vecRaceCheckpointPos, pGame->m_bRaceCheckpointsEnabled);
-
-    }
-
-
-
+    GPS::ClearWaypoint(static_cast<int>(a2));
     CRadar_ClearBlip(a2);
 
 }
@@ -3342,7 +3090,7 @@ void NvUtilInit_hook()
 
 
 
-    ApplyFPSPatch(999);
+    ApplyFPSPatch(pSettings ? pSettings->Get().iFPSCount : 60);
 
 }
 
@@ -3360,31 +3108,19 @@ struct stFile
 
 
 
-char lastFile[123];
-
-
-
-stFile* NvFOpen(const char* r0, const char* r1, int r2, int r3)
-
+stFile* NvFOpen(const char*, const char* r1, bool, bool)
 {
-
-    strcpy(lastFile, r1);
-
-
-
-    static char path[255]{};
-
-    memset(path, 0, sizeof(path));
-
-
-
-    sprintf(path, "%s%s", g_pszStorage, r1);
-
-
+    if (!r1 || !g_pszStorage) return nullptr;
+    char path[512];
+    const auto length = strlen(r1);
+    // Leave room for the longest remapped relative path below, too.
+    if (strlen(g_pszStorage) > sizeof(path) - 32 ||
+        snprintf(path, sizeof(path), "%s%s", g_pszStorage, r1) >= sizeof(path))
+        return nullptr;
 
     // ----------------------------
 
-    if(!strncmp(r1+12, "mainV1.scm", 10))
+    if(length >= 12 && !strncmp(r1+12, "mainV1.scm", 10))
 
     {
 
@@ -3396,7 +3132,7 @@ stFile* NvFOpen(const char* r0, const char* r1, int r2, int r3)
 
     // ----------------------------
 
-    if(!strncmp(r1+12, "SCRIPTV1.IMG", 12))
+    if(length >= 12 && !strncmp(r1+12, "SCRIPTV1.IMG", 12))
 
     {
 
@@ -3516,16 +3252,8 @@ stFile* NvFOpen(const char* r0, const char* r1, int r2, int r3)
 
 
 
-#if VER_x32
-
-    auto *st = (stFile*)malloc(8);
-
-#else
-
-    auto *st = (stFile*)malloc(0x10);
-
-#endif
-
+    auto* st = static_cast<stFile*>(malloc(sizeof(stFile)));
+    if (!st) return nullptr;
     st->isFileExist = false;
 
 
@@ -4038,121 +3766,81 @@ bool RwResourcesFreeResEntry_hook(void* entry)
 
 
 
-static uint32_t dwRLEDecompressSourceSize = 0;
-
-
-
-size_t (*OS_FileRead)(OSFile a1, void *buffer, size_t numBytes);
-
-size_t OS_FileRead_hook(OSFile a1, void *buffer, size_t numBytes)
-
-{
-
-    dwRLEDecompressSourceSize = numBytes;
-
-
-
-    return OS_FileRead(a1, buffer, numBytes);
-
+namespace {
+// CdStream reads concurrently with texture decoding. A byte count is only
+// meaningful for the buffer that was actually read on this thread.
+struct ReadBuffer { const void* data; uint32_t size; };
+thread_local ReadBuffer lastRead{};
 }
 
+// RenderWare stores the backend pointer in a runtime-registered raster plugin.
+// A stale backend can still point into the heap with vertex data in its vptr.
+static const int* rasterPluginOffset;
+static uintptr_t es2TextureVptr;
+static RwBool (*setRenderStateNative)(RwRenderState, void*);
 
-
-uint8_t* (*RLEDecompress)(uint8_t* pDest, size_t uiDestSize, uint8_t const* pSrc, size_t uiSegSize, uint32_t uiEscape);
-
-uint8_t* RLEDecompress_hook(uint8_t* pDest, size_t uiDestSize, const uint8_t* pSrc, size_t uiSegSize, uint32_t uiEscape) {
-
-    if (!pDest) return pDest;
-
-    if (!pSrc) return pDest;
-
-
-
-    if (dwRLEDecompressSourceSize == 0) {
-
-        if (RLEDecompress) return RLEDecompress(pDest, uiDestSize, pSrc, uiSegSize, uiEscape);
-
-        return pDest;
-
-    }
-
-
-
-    uint8_t* pTempDest = pDest;
-
-    const uint8_t* pTempSrc = pSrc;
-
-    uint8_t* pEndOfDest = &pDest[uiDestSize];
-
-    auto* pEndOfSrc = (uint8_t*)&pSrc[dwRLEDecompressSourceSize];
-
-
-
-    if (pDest < pEndOfDest) {
-
-        do {
-
-            if (*pTempSrc == uiEscape) {
-
-                uint8_t ucCurSeg = pTempSrc[1];
-
-                if (ucCurSeg) {
-
-                    uint8_t* ucCurDest = pTempDest;
-
-                    uint8_t ucCount = 0;
-
-                    do {
-
-                        ++ucCount;
-
-                        if (ucCurDest + uiSegSize <= pEndOfDest && pTempSrc + 2 + uiSegSize <= pEndOfSrc) {
-
-                            memcpy(ucCurDest, pTempSrc + 2, uiSegSize);
-
-                        }
-
-                        ucCurDest += uiSegSize;
-
-                    } while (ucCurSeg != ucCount && ucCurDest < pEndOfDest);
-
-
-
-                    pTempDest += uiSegSize * ucCurSeg;
-
+static RwBool setRenderStateChecked(RwRenderState state, void* value) {
+    if (state == rwRENDERSTATETEXTURERASTER && value && *rasterPluginOffset > 0) {
+        uintptr_t backend = 0, vptr = 0;
+        memcpy(&backend, static_cast<unsigned char*>(value) + *rasterPluginOffset, sizeof backend);
+        if (backend) {
+            if (IsValidAddress(backend) && backend % alignof(void*) == 0)
+                memcpy(&vptr, reinterpret_cast<void*>(backend), sizeof vptr);
+            if (vptr != es2TextureVptr && (!IsValidAddress(vptr) || vptr % alignof(void*) != 0)) {
+                static unsigned warnings = 0;
+                if (warnings < 8) {
+                    ++warnings;
+                    LOGI("Invalid raster backend raster=%p backend=%p vptr=%p", value,
+                         reinterpret_cast<void*>(backend), reinterpret_cast<void*>(vptr));
                 }
-
-                pTempSrc += 2 + uiSegSize;
-
-            } else {
-
-                if (pTempSrc + uiSegSize > pEndOfSrc || pTempDest + uiSegSize > pEndOfDest)
-
-                    break;
-
-                memcpy(pTempDest, pTempSrc, uiSegSize);
-
-                pTempDest += uiSegSize;
-
-                pTempSrc += uiSegSize;
-
+                // Unbind for this draw only. The database owns the raster.
+                value = nullptr;
             }
-
-        } while (pEndOfDest > pTempDest && pTempSrc < pEndOfSrc);
-
+        }
     }
-
-
-
-    dwRLEDecompressSourceSize = 0;
-
-    return pDest;
-
+    return setRenderStateNative(state, value);
 }
 
+int (*OS_FileRead)(OSFile, void*, int);
+int OS_FileRead_hook(OSFile file, void* buffer, int bytes) {
+    const int status = OS_FileRead(file, buffer, bytes);
+    lastRead = status == 0 && bytes > 0 ? ReadBuffer{buffer, uint32_t(bytes)} : ReadBuffer{};
+    return status;
+}
 
-
-
+void (*RLEDecompress)(uint8_t*, uint32_t, const uint8_t*, uint32_t, uint32_t);
+void RLEDecompress_hook(uint8_t* dest, uint32_t remaining, const uint8_t* src,
+                        uint32_t segment, uint32_t escape) {
+    const auto read = lastRead;
+    lastRead = {};
+    if (!dest || !src || !segment) return;
+    const auto offset = reinterpret_cast<uintptr_t>(src) - reinterpret_cast<uintptr_t>(read.data);
+    if (!read.data || offset >= read.size) {
+        if (RLEDecompress) RLEDecompress(dest, remaining, src, segment, escape);
+        return;
+    }
+    uint32_t available = read.size - uint32_t(offset);
+    while (remaining) {
+        const bool repeat = available && *src == escape;
+        const uint32_t header = repeat ? 2 : 0;
+        if (available < header || segment > available - header) {
+            LOGE("RLE truncated: available=%u segment=%u", available, segment);
+            return;
+        }
+        const unsigned copies = repeat ? src[1] : 1;
+        if (copies > remaining / segment) {
+            LOGE("RLE run exceeds output: remaining=%u copies=%u segment=%u", remaining, copies, segment);
+            return;
+        }
+        for (unsigned i = 0; i < copies; ++i) {
+            memcpy(dest, src + header, segment);
+            dest += segment;
+            remaining -= segment;
+        }
+        src += header + segment;
+        available -= header + segment;
+    }
+}
 
 float (*CDraw__SetFOV)(float thiz, float a2);
 
@@ -4179,6 +3867,7 @@ void CStreaming__Init2_hook()
 {
 
     CStreaming__Init2();
+    LOGI("RealCar streaming sectors/channel=%d", CStreaming::ms_streamingBufferSize);
 
     CStreaming::ms_memoryAvailable = 256 * 1024 * 1024;
 
@@ -4384,12 +4073,6 @@ void InjectHooks()
 
     CMobileSettings::InjectHooks();
 
-
-
-    CHook::Write(g_libGTASA+(VER_x32 ? 0xA41140 : 0xCE3EE8), &COcclusion::aOccluders);
-
-    CHook::Write(g_libGTASA+(VER_x32 ? 0xA45790:0xCE8538), &COcclusion::NumOccludersOnMap);
-
 }
 
 
@@ -4400,30 +4083,13 @@ uintptr_t GetMeshPriority_hook(uintptr_t rpMesh)
 
 {
 
-    if (rpMesh)
-
-    {
-
-        RpMaterial *rpMeshMat = *(RpMaterial **)(rpMesh + (VER_x32 ? 8 : 16));
-
-        if (rpMeshMat && (uintptr_t)rpMeshMat >= 0x1000)
-
-        {
-
-            if (rpMeshMat->texture && (uintptr_t)rpMeshMat->texture >= 0x1000)
-
-            {
-
-                if (!rpMeshMat->texture->raster || (uintptr_t)rpMeshMat->texture->raster < 0x1000)
-
-                    return 0;
-
-            }
-
-        }
-
-    }
-
+    if (!IsValidAddress(rpMesh)) return 0;
+    RpMaterial* material;
+    memcpy(&material, reinterpret_cast<const void*>(rpMesh + (VER_x32 ? 8 : 16)), sizeof(material));
+    if (!IsValidAddress(reinterpret_cast<uintptr_t>(material))) return 0;
+    if (material->texture &&
+        (!IsValidAddress(reinterpret_cast<uintptr_t>(material->texture)) ||
+         !IsValidAddress(reinterpret_cast<uintptr_t>(material->texture->raster)))) return 0;
     return GetMeshPriority(rpMesh);
 
 }
@@ -4509,11 +4175,18 @@ void InstallSpecialHooks()
 
 
     CHook::InlineHook("_ZN10CStreaming5Init2Ev", &CStreaming__Init2_hook, &CStreaming__Init2);
+    CHook::InlineHook("_ZN21CAEVehicleAudioEntity23GetVehicleAudioSettingsEs",
+                      &GetAudioSettings, &getAudioSettings);
+    CHook::InlineHook("_ZN21CAEVehicleAudioEntity10InitialiseEP7CEntity",
+                      &InitVehicleAudio, &initVehicleAudio);
 
 
 
     CHook::RET("_ZN4CPed31RemoveWeaponWhenEnteringVehicleEi"); // CPed::RemoveWeaponWhenEnteringVehicle
 
+    rasterPluginOffset = reinterpret_cast<const int*>(CHook::getSym("RasterExtOffset"));
+    es2TextureVptr = CHook::getSym("_ZTV10ES2Texture") + 2 * sizeof(void*);
+    CHook::InlineHook("_Z31_rwOpenGLSetRenderStateNoExtras13RwRenderStatePv", &setRenderStateChecked, &setRenderStateNative);
     CHook::InlineHook("_Z11OS_FileReadPvS_i", &OS_FileRead_hook, &OS_FileRead);
 
     CHook::InlineHook("_Z32_rxOpenGLDefaultAllInOneRenderCBP10RwResEntryPvhj", &rxOpenGLDefaultAllInOneRenderCB_hook, &rxOpenGLDefaultAllInOneRenderCB);
@@ -4774,6 +4447,9 @@ void InstallHooks() {
 
 
 
+    CHook::InlineHook("_ZN18CCustomRoadsignMgr20RenderRoadsignAtomicEP8RpAtomicRK7CVector",
+                      &CCustomRoadsignMgr_RenderRoadsignAtomic_hook, &CCustomRoadsignMgr_RenderRoadsignAtomic);
+
     CHook::InlineHook("_ZN6CRadar9ClearBlipEi", &CRadar_ClearBlip_hook, &CRadar_ClearBlip);
 
 
@@ -4867,6 +4543,7 @@ void InstallHooks() {
     // retexture
 
     CHook::InlineHook("_ZN7CEntity6RenderEv", &CEntity_Render_hook, &CEntity_Render);
+    CHook::InlineHook("_ZN7CEntity3AddERK5CRect", &CEntity_Add_hook, &CEntity_Add_orig);
 
 
 

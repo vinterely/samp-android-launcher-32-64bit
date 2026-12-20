@@ -1,5 +1,5 @@
 //
-// Created by GLORY TEAM.
+// Created by kuzia15 on 14.07.2025.
 //
 
 #include "MobileSettings.h"

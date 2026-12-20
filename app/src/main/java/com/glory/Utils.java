@@ -4,6 +4,7 @@ import static com.glory.Config.APP_PATH;
 import static com.glory.Config.GAME_PATH;
 
 import android.app.Activity;
+import com.glory.launcher.Preferences;
 import android.content.Context;
 import android.net.ConnectivityManager;
 import android.net.NetworkInfo;
@@ -76,13 +77,16 @@ public class Utils extends AppCompatActivity {
         }
 
         File settings = new File(Config.GAME_PATH + "SAMP/settings.ini");
-        if (!settings.exists()) {
+        if (!settings.exists() || settings.length() == 0) {
             prepareSampDir(Config.GAME_PATH);
         }
         if (settings.exists()) {
             try {
                 Wini w = new Wini(settings);
                 w.put("client", "server", serverId);
+                updateGameSettings(w, Preferences.getGameFps(context),
+                        Preferences.getBoolean(context, Preferences.FPS_COUNTER, false),
+                        Preferences.getBoolean(context, Preferences.VOICECHAT, true));
                 String nick = com.glory.launcher.util.NicknameHelper.getNickname(context);
                 if (nick != null && !nick.isEmpty()) {
                     w.put("client", "name", nick);
@@ -106,6 +110,23 @@ public class Utils extends AppCompatActivity {
         }
     }
 
+
+    static void updateGameSettings(Wini ini, int fps, boolean counter, boolean voice) {
+        // The native INI reader combines keys case-insensitively. Remove previous spellings first.
+        for (String section : ini.keySet()) {
+            if (!"gui".equalsIgnoreCase(section)) continue;
+            for (String key : new java.util.ArrayList<>(ini.get(section).keySet())) {
+                if ("FPSLimit".equalsIgnoreCase(key) || "fpsinfo".equalsIgnoreCase(key)
+                        || "fps".equalsIgnoreCase(key) || "VoiceChatEnable".equalsIgnoreCase(key)) {
+                    ini.get(section).remove(key);
+                }
+            }
+        }
+        ini.put("gui", "FPSLimit", fps);
+        ini.put("gui", "fpsinfo", counter ? 1 : 0);
+        ini.put("gui", "fps", counter ? 1 : 0);
+        ini.put("gui", "VoiceChatEnable", voice ? 1 : 0);
+    }
 
     public static boolean getDownloading() { return downloading; }
     public static Integer getInstallType () { return typeInstall; }

@@ -13,7 +13,14 @@ static std::queue<NVEvent> g_pEvents;
 static void NVEventInsertNewest(NVEvent& ev)
 {
 	std::lock_guard<std::mutex> lock(g_EventMutex);
-	g_pEvents.push(ev);
+	// Merge consecutive motion samples without losing press/release transitions.
+    if (!g_pEvents.empty() &&
+        (ev.m_data.m_multi.m_action & NV_MULTITOUCH_ACTION_MASK) == NV_MULTITOUCH_MOVE &&
+        (g_pEvents.back().m_data.m_multi.m_action & NV_MULTITOUCH_ACTION_MASK) == NV_MULTITOUCH_MOVE) {
+        g_pEvents.back() = ev;
+        return;
+    }
+    g_pEvents.push(ev);
 }
 
 bool NVEventGetNextEvent(NVEvent* ev)
@@ -58,7 +65,7 @@ extern "C"
 		static int ACTION_MASK = env->GetStaticIntField(KeyCode_class, ACTION_MASK_id);
 
 		{
-			NVEvent ev;
+			NVEvent ev{};
 
 			ev.m_type = NV_EVENT_MULTITOUCH;
 

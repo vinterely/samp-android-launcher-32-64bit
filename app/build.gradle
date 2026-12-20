@@ -1,27 +1,16 @@
 plugins {
     id 'com.android.application'
-    id 'com.google.gms.google-services'
-    id 'com.google.firebase.crashlytics'
+    id 'com.google.gms.google-services' apply false
+    id 'com.google.firebase.crashlytics' apply false
 }
 
+if (file('google-services.json').isFile()) {
+    apply plugin: 'com.google.gms.google-services'
+    apply plugin: 'com.google.firebase.crashlytics'
+}
+
+
 android {
-        signingConfigs {
-        ver_debug {
-            v1SigningEnabled true
-            v2SigningEnabled true
-        }
-        ver_release {
-            def storeFilePath = project.findProperty("RELEASE_STORE_FILE") ?: System.getenv("RELEASE_STORE_FILE")
-            if (storeFilePath && file(storeFilePath).exists()) {
-                storeFile file(storeFilePath)
-                storePassword project.findProperty("RELEASE_STORE_PASSWORD") ?: System.getenv("RELEASE_STORE_PASSWORD")
-                keyAlias project.findProperty("RELEASE_KEY_ALIAS") ?: System.getenv("RELEASE_KEY_ALIAS")
-                keyPassword project.findProperty("RELEASE_KEY_PASSWORD") ?: System.getenv("RELEASE_KEY_PASSWORD")
-            }
-            v1SigningEnabled true
-            v2SigningEnabled true
-        }
-    }
 
     flavorDimensions "version"
 
@@ -29,27 +18,29 @@ android {
         ver_debug {
             dimension "version"
             // versionNameSuffix "-ver_debug"
-            signingConfig signingConfigs.ver_debug
 
             buildConfigField("boolean", "IS_DEBUG", "true")
             buildConfigField("String", "FLAVOR_NAME", "\"ver_debug\"")
 
-            firebaseCrashlytics {
-                mappingFileUploadEnabled false
-                nativeSymbolUploadEnabled false
+            if (project.plugins.hasPlugin('com.google.firebase.crashlytics')) {
+                firebaseCrashlytics {
+                    mappingFileUploadEnabled false
+                    nativeSymbolUploadEnabled false
+                }
             }
         }
 
         ver_release {
             dimension "version"
-            signingConfig signingConfigs.ver_release
 
             buildConfigField("boolean", "IS_DEBUG", "false")
             buildConfigField("String", "FLAVOR_NAME", "\"ver_release\"")
 
-            firebaseCrashlytics {
-                mappingFileUploadEnabled false
-                nativeSymbolUploadEnabled false
+            if (project.plugins.hasPlugin('com.google.firebase.crashlytics')) {
+                firebaseCrashlytics {
+                    mappingFileUploadEnabled false
+                    nativeSymbolUploadEnabled false
+                }
             }
         }
     }
@@ -69,7 +60,7 @@ android {
         applicationId 'com.gloryrp.app'
         minSdk 26
         targetSdk 34
-        versionCode 113
+        versionCode 118
         versionName "GLORYRP"
 
         multiDexEnabled true
@@ -125,7 +116,6 @@ android {
         debug {
             debuggable true
             jniDebuggable true
-            signingConfig signingConfigs.ver_release
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
             crunchPngs false
@@ -133,7 +123,6 @@ android {
         release {
             debuggable false
             jniDebuggable false
-            signingConfig signingConfigs.ver_release
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
             crunchPngs false
@@ -142,7 +131,6 @@ android {
             initWith release
             debuggable false
             jniDebuggable false
-            signingConfig signingConfigs.ver_release
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
             crunchPngs false

@@ -1,5 +1,5 @@
 //
-// Created by GLORY TEAM.
+// Created by Daler on 20.03.2023.
 //
 
 #ifndef GLORY_CSTACKTRACE_H

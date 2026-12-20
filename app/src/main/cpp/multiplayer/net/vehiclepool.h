@@ -55,6 +55,8 @@ public:
 	~CVehiclePool();
 
 	bool New(NEW_VEHICLE* new_veh);
+    // Points to static model names, indexed by the original network vehicle ID.
+    const char* fallbackName[MAX_VEHICLES]{};
 	bool Delete(VEHICLEID VehicleID);
 
 	void Process();
@@ -80,10 +82,11 @@ public:
 	{
 		for (int i = 0; i < MAX_VEHICLES; i++)
 		{
-			if (m_pGTAVehicles[i] == pGtaVehicle) {
+			if (pGtaVehicle && m_bVehicleSlotState[i] && m_pGTAVehicles[i] == pGtaVehicle) {
 				return i;
 			}
 		}
+		return INVALID_VEHICLE_ID;
 	}
 
 	// 0.3.7

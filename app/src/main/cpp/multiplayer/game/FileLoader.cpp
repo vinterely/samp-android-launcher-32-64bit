@@ -1,5 +1,5 @@
 //
-// Created by GLORY TEAM.
+// Created by x1y2z on 15.04.2023.
 //
 
 #include "FileLoader.h"
@@ -137,9 +137,19 @@ CEntityGTA* CFileLoader::LoadObjectInstance1(const char* line) {
     return LoadObjectInstance(&instance, modelName);
 }
 
+static CEntityGTA* (*CFileLoader_LoadObjectInstance_orig)(CFileObjectInstance* objInstance, const char* modelName);
+
+static CEntityGTA* CFileLoader_LoadObjectInstance_hook(CFileObjectInstance* objInstance, const char* modelName) {
+    if (objInstance && ShouldRemoveBuilding((uint16_t)objInstance->m_nModelId, objInstance->m_vecPosition)) {
+        return nullptr;
+    }
+    return CFileLoader_LoadObjectInstance_orig(objInstance, modelName);
+}
+
 void CFileLoader::InjectHooks() {
     CHook::Redirect("_ZN11CFileLoader10LoadObjectEPKc", &CFileLoader::LoadObject);
     CHook::Redirect("_ZN11CFileLoader18LoadObjectInstanceEPKc", &CFileLoader::LoadObjectInstance1);
+    CHook::InlineHook("_ZN11CFileLoader18LoadObjectInstanceEP19CFileObjectInstancePKc", &CFileLoader_LoadObjectInstance_hook, &CFileLoader_LoadObjectInstance_orig);
 }
 
 CEntityGTA *CFileLoader::LoadObjectInstance(CFileObjectInstance *objInstance, const char *modelName) {

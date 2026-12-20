@@ -1,5 +1,5 @@
 //
-// Created by GLORY TEAM.
+// Created by x1y2z on 22.06.2023.
 //
 
 #include "EventHandler.h"

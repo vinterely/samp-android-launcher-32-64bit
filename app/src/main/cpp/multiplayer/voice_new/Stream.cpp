@@ -9,6 +9,11 @@ Stream::Stream(const uint32_t streamFlags, const StreamType type,
     , streamInfo(type, color, std::move(name))
 {}
 
+Stream::~Stream() noexcept
+{
+    for (const auto& channel : channels) OnChannelStop(*channel);
+}
+
 const StreamInfo& Stream::GetInfo() const noexcept
 {
     return this->streamInfo;
@@ -79,7 +84,12 @@ void Stream::Push(const VoicePacket& packet)
 
     if(channelPtr == nullptr)
     {
-        this->channels.emplace_back(MakeChannel(this->streamFlags));
+        if (channels.size() >= 64) return;
+        try {
+            channels.emplace_back(MakeChannel(streamFlags));
+        } catch (const std::exception&) {
+            return;
+        }
 
         int channelCount = 1;
         for(const auto& channel : this->channels)
@@ -141,6 +151,14 @@ void Stream::SlideParameter(const uint8_t parameter, const float startValue,
 void Stream::EffectCreate(const uint32_t effect, const uint32_t number, const int priority,
                           const void* const paramPtr, const uint32_t paramSize)
 {
+    static constexpr size_t sizes[] = {
+        sizeof(BASS_DX8_CHORUS), sizeof(BASS_DX8_COMPRESSOR), sizeof(BASS_DX8_DISTORTION),
+        sizeof(BASS_DX8_ECHO), sizeof(BASS_DX8_FLANGER), sizeof(BASS_DX8_GARGLE),
+        sizeof(BASS_DX8_I3DL2REVERB), sizeof(BASS_DX8_PARAMEQ), sizeof(BASS_DX8_REVERB),
+        sizeof(BASS_FX_VOLUME_PARAM)
+    };
+    if (number >= sizeof(sizes) / sizeof(*sizes) || paramSize != sizes[number]) return;
+    if (effects.size() >= 32 && !effects.count(effect)) return;
     const auto& effectPtr = this->effects[effect] =
         MakeEffect(number, priority, paramPtr, paramSize);
 

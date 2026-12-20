@@ -1,5 +1,5 @@
 //
-// Created by GLORY TEAM.
+// Created by x1y2z on 07.03.2023.
 //
 
 #pragma once
@@ -23,7 +23,7 @@ public:
 
     static inline CStore<CAtomicModelInfo, 20000> ms_atomicModelInfoStore;
 
-    static constexpr int32 NUM_VEHICLE_MODEL_INFOS = 270;
+    static constexpr int32 NUM_VEHICLE_MODEL_INFOS = 2048;
     static inline CStore<CVehicleModelInfo, NUM_VEHICLE_MODEL_INFOS> ms_vehicleModelInfoStore;
 
     static CPedModelInfo *AddPedModel(int index);
@@ -33,6 +33,11 @@ public:
     static CVehicleModelInfo *AddVehicleModel(int index);
 
     static CBaseModelInfo* GetModelInfo(int index) { return ms_modelInfoPtrs[index]; }
+    static bool IsVehicleModel(int index) {
+        if (index < 400 || index >= NUM_MODEL_INFOS) return false;
+        auto* info = GetModelInfo(index);
+        return info && info->vtable && info->GetModelType() == MODEL_INFO_VEHICLE;
+    }
     static auto GetPedModelInfo(int32_t index) { return GetModelInfo(index)->AsPedModelInfoPtr(); }
     static auto GetVehicleModelInfo(int32_t index) { return GetModelInfo(index)->AsVehicleModelInfoPtr(); }
     static void SetModelInfo(int index, CBaseModelInfo* pInfo) { ms_modelInfoPtrs[index] = pInfo; }

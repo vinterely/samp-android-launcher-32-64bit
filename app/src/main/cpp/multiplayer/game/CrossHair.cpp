@@ -1,5 +1,5 @@
 //
-// Created by GLORY TEAM.
+// Created by x1y2z on 10.11.2023.
 //
 
 #include "CrossHair.h"

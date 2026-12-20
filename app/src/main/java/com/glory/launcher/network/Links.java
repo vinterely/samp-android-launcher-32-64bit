@@ -6,18 +6,18 @@ import com.google.gson.annotations.SerializedName;
 public class Links {
 
     // Global Project URLs & Config
-    public static final String MANIFEST_URL = "https://example.com/launcher/manifest.json";
-    public static final String TELEGRAM_CHANNEL = "https://t.me/YourChannel";
-    public static final String TELEGRAM_GROUP = "https://t.me/YourChannel";
-    public static final String TELEGRAM_SUPPORT = "https://t.me/YourChannel";
-    public static final String TELEGRAM_TUTORIAL = "https://t.me/YourChannel";
-    public static final String TELEGRAM_SHOP = "https://t.me/YourChannel";
-    public static final String APARAT = "https://www.aparat.com/YourChannel";
-    public static final String SOROUSH = "https://splus.ir/YourChannel";
-    public static final String SITE = "https://example.com";
+    public static final String MANIFEST_URL = "https://glory-rp.ir/launcher/manifest.json";
+    public static final String TELEGRAM_CHANNEL = "https://t.me/GloryRolePlay";
+    public static final String TELEGRAM_GROUP = "https://t.me/GloryRolePlay";
+    public static final String TELEGRAM_SUPPORT = "https://t.me/GloryRolePlay";
+    public static final String TELEGRAM_TUTORIAL = "https://t.me/GloryRolePlay";
+    public static final String TELEGRAM_SHOP = "https://t.me/GloryRolePlay";
+    public static final String APARAT = "https://www.aparat.com/GloryRolePlay";
+    public static final String SOROUSH = "https://splus.ir/GloryRP";
+    public static final String SITE = "https://glory-rp.ir";
     public static final String WEBSITE = SITE;
-    public static final String FORUM = "https://forum.example.com";
-    public static final String SERVER_IP = "127.0.0.1";
+    public static final String FORUM = "https://forum.glory-rp.ir";
+    public static final String SERVER_IP = "play.glory-rp.ir";
     public static final int SERVER_PORT = 7777;
 
     @SerializedName("URL_CLIENT")

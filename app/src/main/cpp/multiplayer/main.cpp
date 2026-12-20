@@ -33,6 +33,7 @@
 // voice
 
 #include "voice_new/Plugin.h"
+#include "voice_new/Playback.h"
 
 
 
@@ -176,7 +177,7 @@ void ReadSettingFile()
 
 
 
-	pSettings = new CSettings();
+	if (!pSettings) pSettings = new CSettings();
 
 
 
@@ -289,6 +290,8 @@ void handler(int signum, siginfo_t *info, void* contextPtr)
 
 
 		CStackTrace::printBacktrace();
+		// restore default action so the re-executed faulting instruction really crashes (a plain return loops forever and freezes the game)
+		signal(SIGSEGV, SIG_DFL);
 
 	}
 
@@ -373,6 +376,8 @@ void handler2(int signum, siginfo_t *info, void* contextPtr)
 
 
 		CStackTrace::printBacktrace();
+		// restore default action so the re-executed faulting instruction really crashes (a plain return loops forever and freezes the game)
+		signal(SIGFPE, SIG_DFL);
 
 	}
 
@@ -415,6 +420,8 @@ void handler3(int signum, siginfo_t *info, void* contextPtr)
 
 
 		CStackTrace::printBacktrace();
+		// restore default action so the re-executed faulting instruction really crashes (a plain return loops forever and freezes the game)
+		signal(SIGBUS, SIG_DFL);
 
 	}
 
@@ -1021,7 +1028,13 @@ Java_com_glory_game_ui_Hud_setNativeHudMode(JNIEnv *env, jobject thiz, jboolean 
     if (pGame) {
 
         pGame->DisplayHUD(isClassic);
+        pGame->EnableClock(false);
 
+    }
+    if (isClassic) {
+        UISettings::UpdateChatConfig(325.0f / 1920.0f, 25.0f / 1080.0f, 1150.0f / 1920.0f, 8, 20.0f);
+    } else {
+        UISettings::UpdateChatConfig(0.015f, 0.025f, 0.45f, 0, 20.0f);
     }
 
     if (pSettings) {
@@ -1222,9 +1235,10 @@ void InitGui()
 
 	// new voice
 
-	Plugin::OnPluginLoad();
-
-	Plugin::OnSampLoad();
+	if (pSettings && pSettings->Get().bVoiceChatEnable && Plugin::OnPluginLoad())
+        Plugin::OnSampLoad();
+    else
+        Playback::Init();
 
 
 

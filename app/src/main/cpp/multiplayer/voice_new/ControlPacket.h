@@ -8,7 +8,11 @@ struct ControlPacket
 {
     uint16_t packet;
     uint16_t length;
-    uint8_t* data;
+    uint8_t* data = nullptr;
+    ControlPacket() = default;
+    ControlPacket(const ControlPacket&) = delete;
+    ControlPacket& operator=(const ControlPacket&) = delete;
+    ~ControlPacket() { delete[] data; }
 
     uint32_t GetFullSize();
 };

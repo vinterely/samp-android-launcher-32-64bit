@@ -1,5 +1,5 @@
-//
-// Created by GLORY TEAM.
+﻿//
+// Created by roman on 11/19/2024.
 //
 
 #include <dlfcn.h>
@@ -35,16 +35,19 @@ RwTexture* CUtil::LoadTextureFromDB(const char* dbname, const char* texture)
         return nullptr;
     }
 
-    TextureDatabaseRuntime::Register(db_handle);
+    // Scoped registration: only databases that WE registered get unregistered again.
+    // (Databases the game keeps registered, e.g. gta3/gta_int/txd/mobile, must stay registered.)
+    const bool weRegistered = TextureDatabaseRuntime::RegisterScoped(db_handle);
 
     auto tex = CUtil::GetTexture(texture);
+
+    TextureDatabaseRuntime::UnregisterScoped(db_handle, weRegistered);
+
     if(!tex)
     {
-        FLog("Error: Texture (%s) not found in database (%s)", dbname, texture);
+        FLog("Error: Texture (%s) not found in database (%s)", texture, dbname);
         return nullptr;
     }
-
-    TextureDatabaseRuntime::Unregister(db_handle);
 
     return tex;
 }
@@ -56,11 +59,12 @@ RwTexture* CUtil::GetTexture(const char* name)
         s_texDbLogged = true;
         Diag_Breadcrumb("Texture DB loaded / lookup (CUtil::GetTexture)");
     }
+    if (!name || !*name) return nullptr;
     auto tex = TextureDatabaseRuntime::GetTexture(name);
     if (!tex)
     {
         // Fallback: check CTxdStore::TxdStoreFindCB (which checks gta_int, gta3, and TXD dictionary)
-        tex = CHook::CallFunction<RwTexture*>(g_libGTASA + (VER_x32 ? 0x005D3F4C + 1 : 0x6F8B54), name);
+        tex = CHook::CallFunction<RwTexture*>("_ZN9CTxdStore14TxdStoreFindCBEPKc", name);
     }
     if (!tex)
     {
@@ -69,10 +73,13 @@ RwTexture* CUtil::GetTexture(const char* name)
         for (const char* dbName : s_extraDbs) {
             TextureDatabaseRuntime* db = TextureDatabaseRuntime::GetDatabase(dbName);
             if (db) {
-                TextureDatabaseRuntime::Register(db);
+                // only unregister if we were the ones who registered it
+                const bool weRegistered = TextureDatabaseRuntime::RegisterScoped(db);
                 tex = TextureDatabaseRuntime::GetTexture(name);
-                TextureDatabaseRuntime::Unregister(db);
-                if (tex) break;
+                // Acquire the caller's reference while the database is still registered.
+                if (tex) ++tex->refCount;
+                TextureDatabaseRuntime::UnregisterScoped(db, weRegistered);
+                if (tex) return tex;
             }
         }
     }

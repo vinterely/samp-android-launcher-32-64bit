@@ -55,7 +55,7 @@ bool CPlayerPool::New(PLAYERID playerId, const char* szPlayerName, bool bIsNPC)
 {
 	/*CPlayer *pPlayer = new CPlayer(szPlayerName, bIsNPC);
 
-	if (playerId > MAX_PLAYERS) {
+	if (playerId >= MAX_PLAYERS) {
 		return false;
 	}
 
@@ -126,24 +126,24 @@ void CPlayerPool::FindLastPlayerID()
 
 int CPlayerPool::GetPlayerScore(PLAYERID playerId)
 {
-	if (playerId > MAX_PLAYERS) return 0;
+	if (playerId >= MAX_PLAYERS) return 0;
 	return m_iPlayerScores[playerId];
 }
 
 int CPlayerPool::GetPlayerPing(PLAYERID playerId)
 {
-	if (playerId > MAX_PLAYERS) {
+	if (playerId >= MAX_PLAYERS) {
 		return false;
 	}
 
-	if (playerId > MAX_PLAYERS) return 0;
+	if (playerId >= MAX_PLAYERS) return 0;
 	return m_dwPlayerPings[playerId];
 }
 
 // 0.3.7
 bool CPlayerPool::IsPlayerNPC(PLAYERID playerId)
 {
-	if (playerId > MAX_PLAYERS) {
+	if (playerId >= MAX_PLAYERS) {
 		return false;
 	}
 
